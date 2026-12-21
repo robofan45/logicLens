@@ -6,9 +6,10 @@
 
 **Camera-to-correction for PLC ladder logic.**
 
-Paste rungs or drop a screenshot. LogicLens finds the bugs, explains them, proposes fixes,
-exports IEC 61131-3 Structured Text and simulates the scan.
+Paste rungs or drop a screenshot. LogicLens flags potential faults, explains them, proposes changes,
+exports draft IEC 61131-3 Structured Text and simulates the scan.
 
+[![LogicLens checks](https://github.com/robofan45/logicLens/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/robofan45/logicLens/actions/workflows/ci.yml)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6?logo=typescript&logoColor=white)
 ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.162-009688?logo=fastapi&logoColor=white)
@@ -36,14 +37,14 @@ LogicLens automates that first review:
 - **Explains every finding.** Each one shows the rule, the rungs involved, why it matters, how to fix it and the relevant standard.
 - **Traces signals.** For every output it shows which inputs drive it.
 - **Proposes corrections** as patches you can review and apply.
-- **Exports Structured Text** (IEC 61131-3). The generated code is checked against the simulator in the test suite.
+- **Exports draft Structured Text** (IEC 61131-3). Tests compare a subset of generated instructions with the simulator.
 - **Simulates the scan** with normally-open (NO) and normally-closed (NC) field wiring, so you can watch power flow rung by rung.
 - **Runs in your browser** and works offline. Images are processed in memory and never stored. Claude explanations are optional.
 
 ## App tour
 
-Real screenshots of LogicLens running, with a pink number on each part of the screen. The table
-under each screenshot explains every number. Click a screenshot to see it full size.
+Click any screenshot to see it full size. The tables explain the numbered callouts.
+Home, Analyzer and Corrections show the current release. The other screenshots show an earlier v2 build.
 
 [1 Home](#1-home-page) · [2 Analyzer](#2-analyzer-paste-a-program-and-analyse) · [3 Findings](#3-findings) ·
 [4 Diagram](#4-ladder-diagram) · [5 Signal trace](#5-signal-trace) · [6 Corrections](#6-corrections) ·
@@ -62,9 +63,9 @@ The landing page. One click loads a faulty demo program and analyses it.
 | 1 | Logo and version | LogicLens, version 2. Shown on every page. |
 | 2 | Main menu | **Home**; **Analyzer**, the workbench; **History**, past analyses kept in your browser; **Docs**, the ladder text format and the list of checks. |
 | 3 | Headline and summary | What LogicLens does: reads ladder logic from a screenshot or text, checks it against 32 rules and heuristics, traces every output, proposes corrections, exports Structured Text and simulates the scan. |
-| 4 | Start buttons | **Try it on a faulty program** opens the Analyzer with a demo full of common field mistakes. **Analyse your own** opens it empty. |
-| 5 | Example input | The input format: rungs copied straight from Studio 5000 or RSLogix. The second rung writes `Motor_Run` again, the double-coil mistake LogicLens catches. |
-| 6 | Feature cards | The main features at a glance: screenshot or text in, 32 checks, signal trace, corrections. |
+| 4 | Start buttons | **Analyse your own** opens an empty editor. **Try the demo** analyses an example with common faults. |
+| 5 | Example diagram | Rungs 0 and 4 both write to `MOTOR_OUT`. Open the finding to see why this matters. |
+| 6 | Example programs | Load a working circuit to trace signals and try the simulator. |
 | 7 | Server status | Green means the recognition server is reachable. "vision on" means screenshot recognition is ready. "AI off" means no Claude key is configured. Text analysis works even without a server. |
 
 ### 2. Analyzer: paste a program and analyse
@@ -85,7 +86,7 @@ The demo program after **Analyse**. Input is on the left and results are on the 
 | 7 | Export | Downloads a Markdown report or the full analysis as JSON. |
 | 8 | Risk score | 0 to 100, combining all findings weighted by severity. Here it is 85, Critical: 1 critical, 2 high and 7 medium findings. |
 | 9 | Program statistics | Rungs, instructions, tags, inputs, outputs, timers, counters and parse errors. |
-| 10 | Advisory note | Rule-based findings are exact for the logic shown. Heuristic ones depend on tag names. A qualified engineer verifies any change. This is not a functional-safety verification. |
+| 10 | Advisory note | Rules inspect the parsed logic. Heuristics can depend on tag names. A qualified engineer must verify any change. |
 | 11 | Review checklist | The 19-item review checklist. Each item is marked found, not found or not applicable. Some items need safety context that a program alone cannot give. |
 | 12 | Analysis settings | Optional context for the AI, an API key if the server requires one, and a button that checks the server again. |
 | 13 | Server status | As on the home page. |
@@ -104,7 +105,7 @@ Every problem found, most severe first.
 | 4 | Severity and title | **CRITICAL**: MOTOR_OUT is driven by 2 coils. |
 | 5 | Rule details | Rule ID (`DUPLICATE_OUTPUT`), whether it is a deterministic rule or a heuristic, the confidence, and the rungs involved (0 and 4). |
 | 6 | Tags involved | The tag this finding is about. |
-| 7 | Explanation | What is wrong and why it matters. The coil in rung 4 overwrites rung 0 on every scan, so rung 0's logic only shows up as a one-scan glitch. |
+| 7 | Explanation | Rung 4 overwrites the value written by rung 0. Intervening rungs can read the earlier value. |
 | 8 | How to fix it | The recommended change. |
 | 9 | Standard | The standard behind the check, IEC 61131-3 here. |
 | 10 | Show | Jumps to the flagged instructions in the ladder diagram. |
@@ -122,7 +123,7 @@ The program redrawn as a ladder diagram, with the findings marked on it.
 | 2 | Rung number | Rung 0000, numbered as in the PLC software. |
 | 3 | Rung comment | The `//` comment written above the rung. |
 | 4 | Seal-in branch | START_PB in parallel with MOTOR_OUT keeps the motor running after Start is released. |
-| 5 | Flagged contact (medium) | STOP_PB is examined with XIO (normally-open instruction). If the stop button is wired normally-closed, as stop buttons usually are, the motor can never start. |
+| 5 | Flagged contact (medium) | [XIO](https://www.rockwellautomation.com/en-no/docs/studio-5000-logix-designer/39-00/contents-ditamap/instruction-set/bit-instructions1/examine-if-open--xio-1.html) tests whether `STOP_PB` is clear. Check the field wiring and signal mapping before changing the logic. |
 | 6 | Flagged coil (critical) | MOTOR_OUT is written here and again in rung 4: the duplicate coil. |
 | 7 | Timer block | TON DELAY_TMR with preset `?`. The preset was unreadable on the printout, so it is flagged instead of guessed. |
 
@@ -150,11 +151,11 @@ Suggested fixes as patches you can review, select and load into the editor.
 |---|---|---|
 | 1 | Select | Tick the patches you want to apply. |
 | 2 | What the patch does | Merges the two MOTOR_OUT coils into one rung, with their conditions as parallel branches. |
-| 3 | Safe structural change | The fix changes structure only and needs no decision from you, so it starts selected. |
+| 3 | Structural change | All patches start unchecked. Verify scan order and intended behaviour before selecting one. |
 | 4 | Before | The rungs as they are now. |
 | 5 | After | The rungs after the fix. |
 | 6 | How to verify | Steps to test the change before it reaches a PLC. |
-| 7 | Needs your confirmation | This fix depends on field wiring or intent, so it starts unselected. |
+| 7 | Needs your confirmation | Verify the stop input and the intended signal polarity. |
 | 8 | `?` placeholder | The reset condition for HORN is unknown. You fill in the reset or acknowledge signal. |
 
 Below the list, **Load corrected program into the editor** applies the selected patches and analyses
@@ -162,13 +163,13 @@ the result again.
 
 ### 7. Structured Text
 
-The same program as IEC 61131-3 Structured Text, ready to paste into a PLC project.
+Draft IEC 61131-3 Structured Text for review and validation on the target platform.
 
 ![LogicLens Structured Text export](docs/images/tour-07-structured-text.png)
 
 | # | What you see | What it means |
 |---|---|---|
-| 1 | Description | The code behaves like the ladder, scan for scan. The test suite checks this against the simulator on 600 random programs. |
+| 1 | Description | Read the translation notes. Tests compare supported instruction patterns with the scan simulator. |
 | 2 | Copy and download | Copies the code, or saves it as a `.st` file. |
 | 3 | Warning | Unread operands (`?`) become FALSE, 0 or T#0ms in the code. Fill them in before using it. |
 | 4 | Header | Program name, date, rung count, an advisory and the same warning, as comments in the code. |
@@ -250,7 +251,7 @@ Every analysis is kept in your browser so you can come back to it.
 | Option | How | Needs |
 |---|---|---|
 | **No install** | Open [`LogicLens.html`](LogicLens.html) in a browser: the whole app in one file | A browser |
-| **Windows, full app** | Double-click [`Start-LogicLens.cmd`](Start-LogicLens.cmd) | Node.js 20+, Python 3.11 to 3.13, [Tesseract OCR](https://github.com/UB-Mannheim/tesseract/wiki) for tag names |
+| **Windows, full app** | Double-click [`Start-LogicLens.cmd`](Start-LogicLens.cmd) | Node.js 22+, Python 3.12 or 3.13, [Tesseract OCR](https://github.com/UB-Mannheim/tesseract/wiki) for tag names |
 | **Docker** | `docker compose up --build`, then open http://localhost:8080 | Docker |
 
 `LogicLens.html` runs text analysis, all checks, Structured Text and the simulator offline.
@@ -262,6 +263,23 @@ and opens http://localhost:5173. Close both windows to stop. Double-clicking it 
 LogicLens is running just reopens the browser.
 
 Manual setup is under [Development](#development).
+
+### Protected deployment
+
+Use Docker Compose v2 with support for `!reset`. Set `LOGICLENS_API_KEYS` through your secret manager
+or the host environment. Use a separate random key for each client, separated by commas, with
+16 to 512 printable ASCII characters per key. Keep keys out of source control.
+
+```bash
+docker compose -f docker-compose.yml -f compose.production.yml up -d --build --wait
+curl -fsS http://127.0.0.1:8080/health
+```
+
+The override requires authentication, defaults to local YOLO and OCR, and exposes only nginx on
+`127.0.0.1:8080`. Confirm that health reports `"auth":"api_key"` and that an unauthenticated
+request to `/api/meta` returns 401. Put a TLS reverse proxy in front of nginx before granting
+network access. Enter the client key in **Analysis settings**. Keep the optional Claude integration
+disabled until its privacy, model availability and live behaviour have been verified for the deployment.
 
 ## How it works
 
@@ -286,7 +304,7 @@ flowchart TB
 Input is **LogicLens Ladder Text**: the neutral text that Studio 5000 and RSLogix copy to the
 clipboard, plus IEC aliases (`NO`, `NC`, `COIL`, `SET`, `RESET`). The grammar, limits and error
 codes are in [`contract/README.md`](contract/README.md). The TypeScript and Python parsers share
-37 test vectors and must agree on every one.
+41 test vectors and must agree on every one.
 
 ```text
 // Motor start/stop with seal-in
@@ -295,8 +313,8 @@ codes are in [`contract/README.md`](contract/README.md). The TypeScript and Pyth
 XIC(MOTOR_OUT)XIC(OVL_FAULT)TON(DELAY_TMR,?,0);
 ```
 
-On the built-in demo program (8 rungs) LogicLens reports a risk score of 85/100: 1 critical,
-2 high and 7 medium findings, with 6 suggested patches.
+On the built-in demo program (8 rungs) LogicLens reports a risk score of 85/100.
+It flags 1 critical, 2 high and 7 medium findings and offers 5 patches to review.
 
 ## What it checks
 
@@ -310,7 +328,7 @@ On the built-in demo program (8 rungs) LogicLens reports a risk score of 85/100:
 | Data | `DIVIDE_BY_ZERO` · `UNKNOWN_OPERANDS` |
 | Maintainability | `UNUSED_INTERNAL` · `MISSING_COMMENT` · `NAMING_INCONSISTENCY` |
 
-Each check is either a deterministic rule (exact for the logic shown) or a heuristic that depends
+Each check is either a deterministic rule based on the parsed logic or a heuristic that depends
 on tag names, and every finding says which one it is. The risk score combines all findings, with
 weights $w$ = 0.45 (critical), 0.25 (high), 0.10 (medium) and 0.02 (low):
 
@@ -344,7 +362,7 @@ flowchart TB
     SRV -.-> ANT["Anthropic API<br/>(optional)"]
 ```
 
-- **The analysis never leaves the browser.** The server is only needed to read images and for the optional AI features.
+- **Text analysis runs locally.** Recognition sends the image to the API. Optional AI features send program data to the configured provider.
 - **Four recognition engines.**
   - `yolo-onnx`: detector plus OCR, CPU only.
   - `claude-vision`: Claude reads the image.
@@ -407,55 +425,39 @@ Details are in [`ml/models/model_card.md`](ml/models/model_card.md) and
 |---|---|---|
 | Detector, synthetic test split (300 images) | mAP50 0.891 · mAP50-95 0.821 · precision 0.84 · recall 0.86 | [`metrics.json`](ml/models/metrics.json) |
 | Real RSLogix 500 screenshot | All 3 rungs and every operand exact | [`sample_prediction.json`](ml/reports/sample_prediction.json) |
-| End to end, 150 synthetic test images | Instruction F1 0.84 · operands read 44 % · whole program exact 2.7 % | [`e2e_eval.json`](ml/reports/e2e_eval.json) |
-| Analysis of a 2,000-rung program | About 0.55 s in the browser | [`performance.test.ts`](web/tests/integration/engine/performance.test.ts) |
-| Text API under load | 800 virtual users · about 990 requests/s · p95 310 ms · 0 errors | Load test (gate 6) |
-| Image recognition under load | About 1.8 images/s on 2 CPU cores · 0 failed requests | Load test (gate 6) |
+| Archived evaluation, 150 synthetic test images using the previous scorer | Instruction F1 0.84 · operands read 44 % · whole program exact 2.7 % | [`e2e_eval.json`](ml/reports/e2e_eval.json) |
 
-The detector finds the symbols well. Reading the small operand text is the weak link. That is why
-recognised programs open in the editor for review, with `?` marking anything unread, and why the
-hybrid engine exists: YOLO finds the boxes and Claude reads them.
+A local smoke test with the current scorer and four augmented synthetic images returned all four
+responses but only 3 of 24 exact rungs, 41.76% operand accuracy and no fully correct programs.
+This small sample illustrates why every recognised instruction and operand needs review.
+Even a plausible tag can be wrong without a `?` marker.
 
 ## How it's tested
 
-Every package went through the same six gates:
+The [CI workflow](.github/workflows/ci.yml) runs on pushes to main and fix branches and on pull
+requests. It builds the web and single-file apps, runs the test suites and dependency checks, and
+starts nginx, FastAPI and Redis for Chromium and authenticated deployment checks.
 
-```mermaid
-flowchart LR
-    subgraph BUILD["Build it right"]
-        direction TB
-        G1["1 · Unit tests"] --> G2["2 · Integration tests<br/>fuzz and parity"] --> G3["3 · Test-driven<br/>development"]
-    end
-    subgraph BREAK["Try to break it"]
-        direction TB
-        G4["4 · Pen test<br/>scanners + 24 probes"] --> G5["5 · Fix every<br/>Critical and High"] --> G6["6 · Load test<br/>800 virtual users"]
-    end
-    BUILD --> BREAK
-```
-
-| Package | Tests | Highlights |
+| Package | Local tests passed | Coverage or scope |
 |---|---|---|
-| `web/` | 379 | Engine line coverage 98.6 %. TS and Python parsers agree on 3,000 generated inputs. 2,000 random programs × 200 scans of fuzzing. Generated Structured Text matches the simulator on 600 random programs |
-| `backend/` | 352 | Integration runs against real Tesseract, onnxruntime and Redis. Security probes cover uploads, decompression bombs, CORS, spoofed forwarding headers and auth |
-| `ml/` | 144 + 3 expected failures | Generator, decoder parity with the backend, end-to-end evaluation |
-| `contract/` | 72 | Reference parser and the shared test vectors |
+| `web/` | 414 | 93.57% line coverage overall, 97.83% for the engine. Includes parser parity, simulation, Structured Text and UI components |
+| `backend/` | 387 | 94% statement coverage. Includes real Tesseract, ONNX Runtime and Redis |
+| `ml/` | 159 | Generator, model export, decoder parity, assembler and evaluation. Some optional tests need training dependencies and weights |
+| `contract/` | 78 | Reference parser and shared test vectors |
 
-**Security.** Scanned with npm audit, pip-audit, bandit and semgrep (OWASP rules), plus 24 hand-written API probes.
-
-- All Critical and High findings were fixed: 1 Critical and 3 High.
-- Of 8 Medium findings, 6 were fixed and 1 was a false positive.
-- 1 Medium is still open: the Claude paths need a probe with a live API key.
+The separate Chromium smoke test covers desktop and mobile workflows, recognition, simulation,
+download, offline reload and the standalone file. Automated Claude tests use a fake client.
 
 ## Development
 
 ```bash
-# Web app: http://localhost:5173 (proxies /api to 127.0.0.1:8000)
+# Web app with Node.js 22+ at http://localhost:5173 (proxies /api to 127.0.0.1:8000)
 cd web && npm ci && npm run dev
 npm test                      # unit + integration
-npm run build:standalone      # rebuilds LogicLens.html
+npm run build:standalone      # writes web/standalone/LogicLens.html
 
-# API: Python 3.11 to 3.13, Tesseract on PATH for tag names
-cd backend && pip install -r requirements.txt
+# API from the repository root in another terminal, Python 3.12 or 3.13, Tesseract on PATH for tag names
+cd backend && pip install -r requirements-dev.txt
 LOGICLENS_YOLO_ONNX=../ml/models/logiclens-yolov8n.onnx python -m uvicorn app.main:app --port 8000
 python -m pytest
 ```
@@ -507,7 +509,7 @@ Every error uses one envelope, `{"error": {"code", "message", "request_id", "det
 
 ## Roadmap
 
-- **Real training data.** Synthetic data took the pilot to 0.89 mAP50. Real HMI photos and IDE screenshots with corrected labels are what will raise end-to-end accuracy. Every correction made in the editor is such a label, collected with consent.
+- **Real training data.** Synthetic data took the pilot to 0.89 mAP50. Real HMI photos and IDE screenshots with corrected labels are what will raise end-to-end accuracy. Corrections currently stay in the browser. Any future collection would require consent.
 - **Hybrid engine in production.** It is implemented and tested against a fake client. Next is a live-key probe before users see it.
 - **Hosted SaaS.** Accounts and billing.
 - **Android.** The web app is an installable PWA. Next is a Capacitor or Trusted Web Activity wrapper for the Play Store.

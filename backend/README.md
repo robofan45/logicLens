@@ -33,7 +33,7 @@ curl -s http://localhost:8000/health
 
 Put keys in a `.env` file next to `docker-compose.yml` (never commit it). The YOLO model is read
 from `ml/models/` (mounted read-only at `/models`): `LOGICLENS_YOLO_ONNX=/models/<file>.onnx`.
-The image is `python:3.12-slim` (digest-pinned), runs as uid 10001 with no pip and no compilers,
+The image is `python:3.13-slim` (digest-pinned), runs as uid 10001 with no pip and no compilers,
 and the compose service runs with a read-only root filesystem, a 16 MB tmpfs `/tmp`, all
 capabilities dropped and `no-new-privileges`.
 
@@ -85,7 +85,7 @@ the process at start-up with a validation error.
 | `LOGICLENS_INFERENCE_QUEUE` | `8` | Jobs allowed to wait for a slot; more get 503 `E_BUSY` at once. |
 | `LOGICLENS_QUEUE_TIMEOUT_S` | `15` | Longest wait for a slot before 503 `E_BUSY`. |
 | `LOGICLENS_CORS_ORIGINS` | `http://localhost:5173` | Comma-separated allow-list (`scheme://host[:port]`). Credentials are never allowed. |
-| `LOGICLENS_API_KEYS` | unset | Comma-separated keys (>= 16 chars) for the `X-API-Key` header. Unset = open API (development). |
+| `LOGICLENS_API_KEYS` | unset | Comma-separated keys (16 to 512 printable ASCII characters) for the `X-API-Key` header. Unset = open API (development). |
 | `LOGICLENS_DOCS` | `false` | Serve `/docs` and `/openapi.json` (Swagger loads JS from jsDelivr; keep off in production). |
 | `REDIS_URL` (or `LOGICLENS_REDIS_URL`) | unset | Shared rate-limit counters. Unset = in-memory, **per worker process**. |
 | `LOGICLENS_RATE_LIMIT_PER_MIN` | `60` | Requests per minute per client on `/api/*` (0 = off). |

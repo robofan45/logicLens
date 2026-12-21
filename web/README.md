@@ -7,6 +7,8 @@ used for image recognition and the optional Claude explanations.
 
 ## Run
 
+Use Node.js 22 or newer.
+
 ```bash
 npm ci
 npm run dev            # http://localhost:5173 ; /api and /health are proxied to http://localhost:8000
@@ -19,7 +21,7 @@ With no backend running, the app says so and keeps working for pasted ladder tex
 `VITE_API_BASE` (build time) points the app at an API on another origin; leave it empty when
 nginx or the dev server proxies `/api`.
 
-## Test (six-gate workflow, gates 1-3)
+## Test
 
 ```bash
 npm run test:unit          # engine + library unit tests (Node / jsdom)
@@ -27,6 +29,18 @@ npm run test:integration   # parser parity with Python, fuzz, differential ST-vs
 npm run coverage           # coverage for src/engine and src/app
 npm run typecheck          # app and test sources
 ```
+
+For the Chromium smoke test, start the default local Compose stack from the repository root
+with `docker compose up -d --build --wait`. Run the following commands from `web/`.
+
+```bash
+node node_modules/playwright-core/cli.js install chromium --only-shell
+npm run build:standalone
+npm run test:browser
+```
+
+The smoke test expects the local API at `http://127.0.0.1:8080` through nginx with the bundled
+ONNX model and Tesseract. Use `LOGICLENS_TEST_URL` for a different loopback port.
 
 UI tests run the real router, pages and engine in jsdom with `fetch` mocked at the network
 boundary (`tests/helpers/ui.tsx`).

@@ -1,2 +1,4 @@
 *.cmd text eol=crlf
 *.bat text eol=crlf
+web/index.html text eol=lf
+LogicLens.html text eol=lf
