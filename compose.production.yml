@@ -1,0 +1,19 @@
+# Apply after docker-compose.yml. Only nginx is published, on the host loopback interface.
+services:
+  backend:
+    ports: !reset []
+    environment:
+      LOGICLENS_API_KEYS: ${LOGICLENS_API_KEYS:?Configure one or more API keys before deployment}
+      LOGICLENS_ENGINE: ${LOGICLENS_ENGINE:-yolo}
+      LOGICLENS_CORS_ORIGINS: ${LOGICLENS_CORS_ORIGINS:-}
+      LOGICLENS_DOCS: "false"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import json, urllib.request
+          with urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=3) as response:
+              health = json.load(response)
+          raise SystemExit(0 if health["status"] == "ok" and health["auth"] == "api_key" else 1)

@@ -69,7 +69,7 @@ jobs:
       - run: python -m pip_audit -r backend/requirements.txt
 
   containers:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -96,6 +96,13 @@ jobs:
           node node_modules/playwright-core/cli.js install --with-deps chromium --only-shell
           npm run build:standalone
           npm run test:browser
+      - name: Check the protected deployment
+        run: |
+          export LOGICLENS_API_KEYS="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          docker compose -f docker-compose.yml -f compose.production.yml up -d --wait --wait-timeout 120
+          curl -fsS http://127.0.0.1:8080/health | jq -e '.auth == "api_key"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/meta)" = 401
+          curl -fsS -H "X-API-Key: $LOGICLENS_API_KEYS" http://127.0.0.1:8080/api/meta | jq -e '.engines.active == "yolo-onnx"'
       - if: failure()
         run: docker compose logs --tail 100
       - if: always()
