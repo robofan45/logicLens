@@ -60,6 +60,32 @@ describe("bits, seal-in and latches", () => {
 });
 
 describe("timers", () => {
+  it("skips unread, literal and incompatible instances without stopping later rungs", () => {
+    const s = sim("TON(?,100);CTU(?,5);CTU(2,1);TON(Both,100);CTD(Both,3);OTE(After);");
+    const scan = s.scan(10);
+    expect(scan.fault).toBeNull();
+    expect(scan.warnings).toHaveLength(4);
+    expect(s.timer("Both")?.EN).toBe(true);
+    expect(s.read("After")).toBe(true);
+  });
+
+  it("uses both runtime operands in four-operand SLC timers", () => {
+    const s = sim("TON(T1,0.01,Count,0);TON(T2,Base,20,0);");
+    s.setInput("Count", 20);
+    s.setInput("Base", 0.01);
+    s.scan(100);
+    s.scan(100);
+    for (const tag of ["T1", "T2"]) expect(s.timer(tag)).toMatchObject({ PRE: 200, ACC: 100, DN: false });
+    s.scan(100);
+    for (const tag of ["T1", "T2"]) expect(s.timer(tag)?.DN).toBe(true);
+  });
+
+  it("rejects non-finite scaled presets without corrupting timer state", () => {
+    const s = sim("TON(T1,1e308,10,0);");
+    expect(s.scan(10).warnings[0]).toMatch(/outside the supported/);
+    expect(s.timer("T1")).toMatchObject({ EN: false, PRE: 0, ACC: 0 });
+  });
+
   it("TON: the enabling scan contributes 0 ms", () => {
     const s = sim("XIC(A)TON(T1,300,0);\nXIC(T1.DN)OTE(Done);");
     s.setInput("A", true);
@@ -141,6 +167,15 @@ describe("timers", () => {
 });
 
 describe("counters", () => {
+  it("reports edge state changes even if the accumulator stays constant", () => {
+    const s = sim("XIC(PE)CTU(C1,4);");
+    s.setInput("PE", true);
+    s.scan(10);
+    s.setInput("PE", false);
+    expect(s.scan(10).changed).toContain("C1");
+    expect(s.counter("C1")?.ACC).toBe(1);
+  });
+
   it("CTU counts rising edges, RES resets", () => {
     const s = sim("XIC(PE)CTU(C1,3,0);\nXIC(R)RES(C1);\nXIC(C1.DN)OTE(Full);");
     for (const v of [true, true, false, true, false, true]) {
@@ -271,6 +306,14 @@ describe("program flow", () => {
 });
 
 describe("forcing, snapshot and reset", () => {
+  it("clears forces on reset", () => {
+    const s = sim("XIC(A)OTE(B);");
+    s.force("B", true);
+    s.reset();
+    expect(s.forced()).toEqual({});
+    expect(s.read("B")).toBe(false);
+  });
+
   it("forces override reads and block program writes", () => {
     const s = sim("XIC(A)OTE(B);");
     s.force("B", true);

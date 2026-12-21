@@ -201,7 +201,10 @@ export function timeLiteralMs(raw: string): number | null {
 /** Type an operand; null means the text is not a valid operand. */
 export function classifyOperand(raw: string): Operand | null {
   if (raw === "?") return { raw, type: "unknown" };
-  if (NUM_RE.test(raw)) return { raw, type: "number", value: Number(asciiDigits(raw)) };
+  if (NUM_RE.test(raw)) {
+    const value = Number(asciiDigits(raw));
+    return Number.isFinite(value) ? { raw, type: "number", value } : null;
+  }
   const rm = RADIX_RE.exec(raw);
   if (rm === null && RADIX_PREFIX_RE.test(raw)) return null;
   if (rm) {
@@ -326,14 +329,20 @@ class RungParser {
     const parts: [string, number][] = [];
     let depthP = 0;
     let depthB = 0;
+    let quoted = false;
     let curStart = this.i;
     for (;;) {
       const c = this.peek();
       if (c === undefined) throw new RungError("E_UNBALANCED", "'(' is never closed", openAt);
-      if (c === "(") {
+      if (c === '"') quoted = !quoted;
+      else if (quoted) {
+        this.i++;
+        continue;
+      } else if (c === "(") {
         depthP++;
       } else if (c === ")") {
         if (depthP === 0) {
+          if (depthB) throw new RungError("E_UNBALANCED", "'[' is never closed", this.i);
           parts.push([this.s.slice(curStart, this.i).join(""), curStart]);
           this.i++;
           break;
@@ -342,7 +351,8 @@ class RungParser {
       } else if (c === "[") {
         depthB++;
       } else if (c === "]") {
-        depthB = Math.max(0, depthB - 1);
+        if (!depthB) throw new RungError("E_UNBALANCED", "']' without a matching '['", this.i);
+        depthB--;
       } else if (c === "," && depthP === 0 && depthB === 0) {
         parts.push([this.s.slice(curStart, this.i).join(""), curStart]);
         curStart = this.i + 1;
@@ -368,8 +378,11 @@ class RungParser {
 // ------------------------------------------------------------------ program level
 function splitInline(line: string[]): [string[], string | null] {
   let depth = 0;
+  let quoted = false;
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
+    if (c === '"' && depth) quoted = !quoted;
+    if (quoted) continue;
     if (c === "(") depth++;
     else if (c === ")") depth = Math.max(0, depth - 1);
     else if (c === "/" && depth === 0 && line[i + 1] === "/") return [line.slice(0, i), pyStrip(line.slice(i + 2).join(""))];
@@ -380,9 +393,12 @@ function splitInline(line: string[]): [string[], string | null] {
 function segments(code: string[], offset: number): [string[], number][] {
   const out: [string[], number][] = [];
   let depth = 0;
+  let quoted = false;
   let start = offset;
   for (let i = offset; i < code.length; i++) {
     const c = code[i];
+    if (c === '"' && depth) quoted = !quoted;
+    if (quoted) continue;
     if (c === "(") depth++;
     else if (c === ")") depth = Math.max(0, depth - 1);
     else if (c === ";" && depth === 0) {
@@ -419,6 +435,9 @@ export function parseRungText(
   }
   const rung: Rung = { number, comment, body, line, text: "" };
   rung.text = printRung(rung);
+  if (cpLen(rung.text) > LIMITS.rung_chars) {
+    return { rung: null, error: perr("E_LIMIT", `rung longer than ${LIMITS.rung_chars} characters`, line, colOffset + 1) };
+  }
   return { rung, error: null };
 }
 
@@ -466,6 +485,11 @@ export function parseProgram(text: string): ParseResult {
     const m = LABEL_RE.exec(code);
     if (m) {
       labelNum = Number(asciiDigits(m[1]));
+      if (!Number.isSafeInteger(labelNum)) {
+        errors.push(perr("E_LIMIT", `rung number exceeds ${Number.MAX_SAFE_INTEGER}`, lineNo, 1));
+        pending = [];
+        continue;
+      }
       offset = cpLen(m[0]);
     } else {
       const mb = BARE_N_RE.exec(code);
@@ -487,6 +511,11 @@ export function parseProgram(text: string): ParseResult {
         return result(rungs, errors);
       }
       const number = k === 0 && labelNum !== null ? labelNum : nextNumber;
+      if (!Number.isSafeInteger(number)) {
+        errors.push(perr("E_LIMIT", `rung number exceeds ${Number.MAX_SAFE_INTEGER}`, lineNo, 1));
+        pending = [];
+        continue;
+      }
       nextNumber = number + 1;
       let parts = k === 0 ? pending : [];
       if (k === 0) pending = [];

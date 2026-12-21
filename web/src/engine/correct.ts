@@ -6,9 +6,10 @@
 // including every emergency-stop finding, stays advisory: no patch pretends to be a safety fix.
 
 import type { FaultReport, Finding, RuleId } from "./faults";
-import { iterInstructions, parseProgram, printSeq, roleOf } from "./parse";
-import { tagKey } from "./tags";
+import { iterInstructions, parseProgram, parseRungText, printProgram, printSeq, roleOf } from "./parse";
+import { nameHints, tagKey } from "./tags";
 import type { Branch, Instr, ParseResult, Rung, Seq } from "./types";
+import { isPureCondition } from "./xref";
 
 export type EditOp =
   | { op: "replace"; rungIndex: number; body: string }
@@ -57,17 +58,13 @@ const instr = (mnemonic: Instr["mnemonic"], raw: string): Instr => ({
 });
 const seqOf = (...items: (Instr | Branch)[]): Seq => ({ kind: "seq", items });
 
-function hasOutput(seq: Seq): boolean {
-  return [...iterInstructions(seq)].some((i) => roleOf(i.mnemonic) === "out");
-}
-
 /** Input part and single trailing output of a simple rung: `<inputs> OUT(...)`. */
 function simpleShape(rung: Rung): { inputs: Seq; out: Instr } | null {
   const items = rung.body.items;
   const last = items[items.length - 1];
   if (!last || last.kind !== "instr" || roleOf(last.mnemonic) !== "out") return null;
   const inputs = seqOf(...items.slice(0, -1));
-  return hasOutput(inputs) ? null : { inputs, out: last };
+  return isPureCondition(inputs) ? { inputs, out: last } : null;
 }
 
 /** Remove series contacts already required earlier on the same path, and duplicate legs. */
@@ -76,7 +73,7 @@ function dedupe(seq: Seq, ctx: Set<string>): Seq {
   const items: (Instr | Branch)[] = [];
   for (const item of seq.items) {
     if (item.kind === "instr") {
-      if (item.mnemonic === "XIC" || item.mnemonic === "XIO") {
+      if ((item.mnemonic === "XIC" || item.mnemonic === "XIO") && item.operands[0].type === "tag") {
         const lit = `${item.mnemonic === "XIC" ? "+" : "-"}${tagKey(item.operands[0].raw)}`;
         if (local.has(lit)) continue;
         local.add(lit);
@@ -89,7 +86,7 @@ function dedupe(seq: Seq, ctx: Set<string>): Seq {
     for (const leg of item.legs) {
       const d = dedupe(leg, local);
       const key = printSeq(d);
-      if (key !== "" && seen.has(key)) continue;
+      if (key !== "" && seen.has(key) && isPureCondition(d)) continue;
       seen.add(key);
       legs.push(d);
     }
@@ -108,20 +105,29 @@ export function suggestCorrections(rungs: Rung[], faults: FaultReport | Finding[
   const rungText = (i: number) => rungs[i].text;
 
   const addPatch = (f: Finding, p: Omit<Patch, "id" | "findingId" | "rule" | "before" | "after" | "rungs">) => {
+    const after: string[] = [];
+    for (const op of p.ops) {
+      if (op.op === "delete") continue;
+      const { rung } = parseRungText(op.body);
+      if (!rung) {
+        advisories.push({ findingId: f.id, rule: f.rule, note: `${f.recommendation} The proposed edit exceeds the rung limits.` });
+        return;
+      }
+      after.push(rung.text);
+    }
     const idxs = [...new Set(p.ops.map((o) => o.rungIndex))].sort((a, b) => a - b);
     const conflict = idxs.find((i) => touched.has(i));
     const autoApplicable = p.autoApplicable && conflict === undefined;
     const verification = conflict === undefined ? p.verification : [...p.verification, `Overlaps ${touched.get(conflict)} on rung ${rungs[conflict].number}: apply one, re-run the analysis, then apply the other.`];
     const id = `P${patches.length + 1}`;
     if (autoApplicable) for (const i of idxs) touched.set(i, id);
-    const preview = applyOps(rungs, p.ops);
     patches.push({
       id,
       findingId: f.id,
       rule: f.rule,
       description: p.description,
       before: idxs.map(rungText),
-      after: preview.changed,
+      after,
       rungs: idxs.map((i) => rungs[i].number),
       autoApplicable,
       verification,
@@ -159,7 +165,7 @@ export function suggestCorrections(rungs: Rung[], faults: FaultReport | Finding[
         const [out, start] = f.tags;
         const items = rungs[i].body.items;
         const k = items.findIndex((it) => it.kind === "instr" && it.mnemonic === "XIC" && tagKey(it.operands[0].raw) === tagKey(start));
-        if (k < 0) {
+        if (k < 0 || !simpleShape(rungs[i])) {
           advisories.push({ findingId: f.id, rule: f.rule, note: f.recommendation });
           break;
         }
@@ -189,11 +195,13 @@ export function suggestCorrections(rungs: Rung[], faults: FaultReport | Finding[
         const br = k >= 0 ? (items[k] as Branch) : null;
         const leg = br?.legs.find((l) => l.items.length > 0);
         const only = leg && leg.items.length === 1 && leg.items[0].kind === "instr" ? (leg.items[0] as Instr) : null;
-        if (!shape || !br || !only || only.mnemonic !== "XIC" || tagKey(only.operands[0].raw) !== tagKey(shape.out.operands[0]?.raw ?? "")) {
+        const start = items[k - 1] as Instr | undefined;
+        const hints = start ? nameHints(start.operands[0].raw) : [];
+        if (!shape || shape.out.mnemonic !== "OTE" || !start || !hints.includes("start") || hints.includes("stop") ||
+            !only || only.mnemonic !== "XIC" || tagKey(only.operands[0].raw) !== tagKey(shape.out.operands[0].raw)) {
           advisories.push({ findingId: f.id, rule: f.rule, note: f.recommendation });
           break;
         }
-        const start = items[k - 1] as Instr;
         const body = clone(rungs[i].body);
         body.items.splice(k - 1, 2, { kind: "branch", legs: [seqOf(clone(start)), seqOf(clone(only))] });
         addPatch(f, {
@@ -211,6 +219,7 @@ export function suggestCorrections(rungs: Rung[], faults: FaultReport | Finding[
         const outsBeforeLastInput = (() => {
           let seenOut = false;
           for (const ins of iterInstructions(rung.body)) {
+            if (ins.mnemonic === "ONS") return true;
             if (roleOf(ins.mnemonic) === "out") seenOut = true;
             else if (seenOut) return true;
           }
@@ -231,6 +240,10 @@ export function suggestCorrections(rungs: Rung[], faults: FaultReport | Finding[
       }
       case "STOP_EXAMINED_WITH_XIO": {
         const tag = f.tags[0];
+        if (nameHints(tag).includes("estop")) {
+          advisories.push({ findingId: f.id, rule: f.rule, note: "Check the emergency stop circuit and the purpose of this signal before changing its polarity." });
+          break;
+        }
         const ops: EditOp[] = idxs.map((i) => {
           const body = clone(rungs[i].body);
           const swap = (s: Seq) => {
@@ -267,7 +280,7 @@ export function suggestCorrections(rungs: Rung[], faults: FaultReport | Finding[
               op: "insertAfter",
               rungIndex: last,
               body: latch ? `XIC(?)OTU(${tag})` : `XIC(?)RES(${tag})`,
-              comment: latch ? `Reset ${tag} (added by LogicLens: fill in the condition)` : `Reset ${tag} (added by LogicLens: fill in the condition)`,
+              comment: `Reset ${tag} (added by LogicLens: fill in the condition)`,
             },
           ],
         });
@@ -290,21 +303,17 @@ export function suggestCorrections(rungs: Rung[], faults: FaultReport | Finding[
 interface Draft {
   body: string;
   comment: string | null;
-  from: number | null;
 }
 
-function applyOps(rungs: Rung[], ops: EditOp[]): { drafts: Draft[]; changed: string[] } {
-  const drafts: (Draft | null)[] = rungs.map((r, i) => ({ body: r.text.replace(/;$/, ""), comment: r.comment, from: i }));
+function applyOps(rungs: Rung[], ops: EditOp[]): Draft[] {
+  const drafts: (Draft | null)[] = rungs.map((r) => ({ body: r.text.replace(/;$/, ""), comment: r.comment }));
   const inserts = new Map<number, Draft[]>();
-  const changed: string[] = [];
   for (const o of ops) {
     if (o.op === "replace" && drafts[o.rungIndex]) {
       drafts[o.rungIndex] = { ...drafts[o.rungIndex]!, body: o.body };
-      changed.push(`${o.body};`);
     } else if (o.op === "delete") drafts[o.rungIndex] = null;
     else if (o.op === "insertAfter") {
-      inserts.set(o.rungIndex, [...(inserts.get(o.rungIndex) ?? []), { body: o.body, comment: o.comment, from: null }]);
-      changed.push(`${o.body};`);
+      inserts.set(o.rungIndex, [...(inserts.get(o.rungIndex) ?? []), { body: o.body, comment: o.comment }]);
     }
   }
   const out: Draft[] = [];
@@ -312,12 +321,26 @@ function applyOps(rungs: Rung[], ops: EditOp[]): { drafts: Draft[]; changed: str
     if (d) out.push(d);
     out.push(...(inserts.get(i) ?? []));
   });
-  return { drafts: out, changed };
+  return out;
 }
 
 /** Apply patches (normally the auto-applicable ones) and re-parse the result. */
 export function applyPatches(rungs: Rung[], patches: Patch[]): Applied {
-  const { drafts } = applyOps(rungs, patches.flatMap((p) => p.ops));
+  const ops = patches.flatMap((p) => p.ops);
+  const edited = new Set<number>();
+  for (const op of ops) {
+    if (op.op === "insertAfter") continue;
+    if (edited.has(op.rungIndex)) {
+      const rung = rungs[op.rungIndex];
+      const message = `Selected corrections overlap on rung ${rung.number}. Apply one and analyse again.`;
+      return {
+        text: printProgram(rungs),
+        parse: { ok: false, rungs, errors: [{ code: "E_SYNTAX", line: rung.line, col: 1, message }] },
+      };
+    }
+    edited.add(op.rungIndex);
+  }
+  const drafts = applyOps(rungs, ops);
   const lines: string[] = [];
   for (const d of drafts) {
     if (d.comment) for (const c of d.comment.split("\n")) lines.push(`// ${c}`);

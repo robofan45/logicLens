@@ -12,6 +12,29 @@ const fix = (text: string) => {
 };
 
 describe("suggestCorrections", () => {
+  it("never drops a stateful instruction when removing redundant logic", () => {
+    const { patch } = fix("XIC(A)XIC(A)[ADD(X,1,X),ADD(X,1,X)];");
+    expect(patch("REDUNDANT_CONTACT")?.after).toEqual(["XIC(A)[ADD(X,1,X),ADD(X,1,X)];"]);
+    expect(fix("[ADD(X,1,X),ADD(X,1,X)];").patch("REDUNDANT_CONTACT")).toBeUndefined();
+  });
+
+  it("does not offer a seal-in around stop contacts or a polarity change to an E-stop", () => {
+    expect(fix("XIC(Stop_PB)[XIC(Motor),]OTE(Motor);").patch("BRANCH_BYPASSED")).toBeUndefined();
+    expect(fix("XIO(E_STOP)OTE(Alarm);").patch("STOP_EXAMINED_WITH_XIO")).toBeUndefined();
+  });
+
+  it("rejects overlapping changes instead of overwriting an earlier selection", () => {
+    const { p, patch } = fix("XIC(Start_PB)XIO(Stop_PB)OTE(Motor_Run);");
+    const result = applyPatches(p.rungs, [patch("MISSING_SEAL_IN")!, patch("STOP_EXAMINED_WITH_XIO")!]);
+    expect(result.parse.ok).toBe(false);
+    expect(result.parse.errors[0].message).toMatch(/overlap/i);
+  });
+
+  it("does not merge duplicate coils into an oversized rung", () => {
+    const { patch } = fix("XIC(Go)OTE(Lamp);\n".repeat(256));
+    expect(patch("DUPLICATE_OUTPUT")).toBeUndefined();
+  });
+
   it("merges duplicate coils into one OR rung and deletes the others", () => {
     const { p, patch } = fix("XIC(A)XIO(B)OTE(Lamp);\nXIC(C)OTE(Horn);\n[XIC(D),XIC(E)]OTE(Lamp);");
     const m = patch("DUPLICATE_OUTPUT")!;

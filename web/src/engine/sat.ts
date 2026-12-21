@@ -6,7 +6,7 @@
 // integer-only contradictions such as `GRT(L,1) AND LES(L,2)` are (conservatively) not.
 
 import { tagKey } from "./tags";
-import type { Atom, Expr } from "./xref";
+import { isAtom, type Atom, type Expr } from "./xref";
 
 export interface ExprAnalysis {
   /** null when undecided (too many variables). */
@@ -146,7 +146,7 @@ export function feasible(rels: [Rel, number][]): boolean {
 export function analyzeExpr(e: Expr, maxVars = 16): ExprAnalysis {
   if (e.op === "const") return { satisfiable: e.value, tautology: e.value, atoms: 0 };
   const atoms = atomsOf(e);
-  if (atoms.length > maxVars) return { satisfiable: null, tautology: null, atoms: atoms.length };
+  if (atoms.length > maxVars || atoms.length >= 31) return { satisfiable: null, tautology: null, atoms: atoms.length };
   const index = new Map(atoms.map((a, i) => [a.key, i]));
   const f = compile(e, index);
   const groups = new Map<string, Linear[]>();
@@ -155,21 +155,33 @@ export function analyzeExpr(e: Expr, maxVars = 16): ExprAnalysis {
     if (lin) groups.set(lin.tag, [...(groups.get(lin.tag) ?? []), lin]);
   });
   const linked = [...groups.values()].filter((g) => g.length > 1 || g.some((l) => l.whenTrue.length > 1));
+  const possible = (mask: number) => {
+    for (const g of linked) {
+      const rels: [Rel, number][] = [];
+      for (const l of g) rels.push(...((mask >> l.idx) & 1 ? l.whenTrue : l.whenFalse));
+      if (!feasible(rels)) return false;
+    }
+    return true;
+  };
+  // A flat AND has only one possible satisfying assignment. A flat OR has
+  // only one possible falsifying assignment. Check those directly.
+  if ((e.op === "and" || e.op === "or") && e.args.every((a) => isAtom(a) || (a.op === "not" && isAtom(a.arg)))) {
+    const want = e.op === "and";
+    let mask = 0;
+    for (const a of e.args) {
+      const atom = a.op === "not" ? a.arg : a;
+      if (isAtom(atom) && (a.op !== "not") === want) mask |= 1 << index.get(atom.key)!;
+    }
+    const found = f(mask) === want && possible(mask);
+    return { satisfiable: !want || found, tautology: !want && !found, atoms: atoms.length };
+  }
   let anyTrue = false;
   let anyFalse = false;
   const total = 1 << atoms.length;
   for (let mask = 0; mask < total && !(anyTrue && anyFalse); mask++) {
-    let ok = true;
-    for (const g of linked) {
-      const rels: [Rel, number][] = [];
-      for (const l of g) rels.push(...((mask >> l.idx) & 1 ? l.whenTrue : l.whenFalse));
-      if (!feasible(rels)) {
-        ok = false;
-        break;
-      }
-    }
-    if (!ok) continue;
-    if (f(mask)) anyTrue = true;
+    const value = f(mask);
+    if ((value ? anyTrue : anyFalse) || !possible(mask)) continue;
+    if (value) anyTrue = true;
     else anyFalse = true;
   }
   return { satisfiable: anyTrue, tautology: !anyFalse, atoms: atoms.length };

@@ -36,6 +36,8 @@ const TRUE: Expr = { op: "const", value: true };
 const FALSE: Expr = { op: "const", value: false };
 
 function and(...xs: Expr[]): Expr {
+  if (xs.length === 2 && xs[0] === TRUE) return xs[1];
+  if (xs.length === 2 && xs[1] === TRUE) return xs[0];
   const args: Expr[] = [];
   for (const x of xs) {
     if (x.op === "const") {
@@ -267,15 +269,26 @@ export function writeTargets(ins: Instr): string[] {
   return out;
 }
 
+/** Only stateless tests with known operands can safely be combined or removed. */
+export function isPureCondition(seq: Seq): boolean {
+  for (const ins of iterInstructions(seq)) {
+    if (roleOf(ins.mnemonic) !== "in" || ["ONS", "P", "N", "LBL"].includes(ins.mnemonic)) return false;
+    if (ins.operands.some((o) => o.type === "unknown")) return false;
+  }
+  return true;
+}
+
 // ------------------------------------------------------------------ the walk
 function testExpr(ins: Instr, table: TagTable): Expr {
   const ops = ins.operands;
   const label = (o: Operand) => (o.type === "tag" ? table.display(tagKey(o.raw)) : o.raw);
   switch (ins.mnemonic) {
     case "XIC":
-      return { op: "var", key: `V:${tagKey(ops[0].raw)}`, label: label(ops[0]) };
-    case "XIO":
-      return not({ op: "var", key: `V:${tagKey(ops[0].raw)}`, label: label(ops[0]) });
+    case "XIO": {
+      const value = numericValue(ops[0]);
+      const bit: Expr = value === null ? E.v(label(ops[0])) : value !== 0 ? TRUE : FALSE;
+      return ins.mnemonic === "XIC" ? bit : not(bit);
+    }
     case "P":
     case "N":
       return {
@@ -300,7 +313,9 @@ function testExpr(ins: Instr, table: TagTable): Expr {
         key: `C:LIM(${ops.map(operandKey).join(",")})`,
         mnemonic: "LIM",
         operands: ops,
-        label: `${label(lo)} <= ${label(t)} <= ${label(hi)}`,
+        label: a === null || c === null
+          ? `LIM(${label(lo)}, ${label(t)}, ${label(hi)})`
+          : a > c ? `${label(t)} >= ${label(lo)} OR ${label(t)} <= ${label(hi)}` : `${label(lo)} <= ${label(t)} <= ${label(hi)}`,
       };
     }
     case "EQU":
@@ -458,7 +473,7 @@ export function buildXref(rungs: Rung[], opts: { platform?: string } = {}): Xref
             condition: condIn,
             text: exprToString(condIn),
           });
-          const condTags = exprTags(condIn);
+          const condTags = exprTags(condIn).filter((key) => tags.has(key));
           for (const to of targets) {
             for (const from of condTags) dependencies.push({ from, to, kind: "condition", rung: rung.number, instrId: ins.id });
             ins.operands.forEach((o, k) => {

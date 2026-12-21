@@ -64,6 +64,12 @@ describe("rung-condition walk (Logix semantics)", () => {
     expect(x.outputs.map((o) => o.text)).toEqual(["TRUE", "FALSE", "TRUE", "FALSE", "TRUE"]);
   });
 
+  it("folds literal contacts and renders circular limits consistently with simulation", () => {
+    const x = xrefOf("XIC(0)OTE(A);XIO(1)OTE(B);XIC(2#10)OTE(C);LIM(20,T,10)OTE(D);");
+    expect(x.outputs.map((o) => o.text)).toEqual(["FALSE", "FALSE", "TRUE", "(T >= 20 OR T <= 10)"]);
+    expect(x.dependencies.map((d) => d.from)).toEqual(["T"]);
+  });
+
   it("wraps OR inside AND and AND inside OR with parentheses", () => {
     const x = xrefOf("[XIC(A)XIC(B),XIC(C)][XIC(D),XIC(E)]OTE(F);");
     expect(x.outputs[0].text).toBe("((A AND B) OR C) AND (D OR E)");

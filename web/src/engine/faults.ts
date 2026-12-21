@@ -4,10 +4,10 @@
 // or a naming heuristic, with a confidence. Standards are cited at document level only.
 
 import { iterInstructions, printSeq, roleOf, timerPresetMs } from "./parse";
-import { analyzeExpr } from "./sat";
+import { analyzeExpr, type ExprAnalysis } from "./sat";
 import { physicalClass, splitMember, tagKey, tagWords, type Instance } from "./tags";
 import type { Instr, Mnemonic, ParseError, Rung, Seq } from "./types";
-import { buildXref, exprToString, isAtom, writeTargets, type Expr, type OutputCondition, type TagInfo, type Xref } from "./xref";
+import { buildXref, exprToString, isAtom, isPureCondition, operandAccess, type Expr, type OutputCondition, type TagInfo, type Xref } from "./xref";
 
 export type Severity = "critical" | "high" | "medium" | "low";
 
@@ -244,7 +244,7 @@ function atomList(e: Expr, out: Expr[] = []): Expr[] {
 function identicalLegs(seq: Seq, out: string[]): void {
   for (const item of seq.items) {
     if (item.kind !== "branch") continue;
-    const texts = item.legs.map(printSeq).filter((t) => t !== "");
+    const texts = item.legs.filter(isPureCondition).map(printSeq).filter((t) => t !== "");
     const seen = new Set<string>();
     for (const t of texts) {
       if (seen.has(t)) out.push(t);
@@ -252,6 +252,30 @@ function identicalLegs(seq: Seq, out: string[]): void {
     }
     for (const leg of item.legs) identicalLegs(leg, out);
   }
+}
+
+// The static condition assumes a single value per tag. Stop making proofs about
+// downstream outputs when that assumption breaks inside a rung.
+function firstUncertainInput(instrs: Instr[]): number {
+  const read = new Set<string>();
+  const rewritten = new Set<string>();
+  for (const ins of instrs) {
+    for (const [i, op] of ins.operands.entries()) {
+      const access = operandAccess(ins, i);
+      if (roleOf(ins.mnemonic) === "in" && access !== "label") {
+        if (op.type === "unknown") return ins.index;
+        if (op.type !== "tag") continue;
+        const key = tagKey(splitMember(op.raw)?.base ?? op.raw);
+        if (rewritten.has(key)) return ins.index;
+        read.add(key);
+      }
+      if (op.type === "tag" && (access === "w" || access === "rw" || access === "inst")) {
+        const key = tagKey(splitMember(op.raw)?.base ?? op.raw);
+        if (read.has(key)) rewritten.add(key);
+      }
+    }
+  }
+  return Infinity;
 }
 
 export function analyzeFaults(rungs: Rung[], parseErrors: ParseError[] = [], opts: FaultOptions = {}): FaultReport {
@@ -336,6 +360,9 @@ export function analyzeFaults(rungs: Rung[], parseErrors: ParseError[] = [], opt
   }
 
   // ---------------------------------------------------------------- timers and counters
+  const writtenAccumulators = new Set(tags
+    .filter((t) => t.memberOf && t.writes.length && splitMember(t.display)?.member === "ACC")
+    .map((t) => t.memberOf));
   for (const inst of x.instances.values()) {
     const legitUpDown = inst.instrIds.length === 2 && inst.mnemonics.length === 2 && inst.mnemonics.includes("CTU") && inst.mnemonics.includes("CTD");
     if (inst.instrIds.length >= 2 && !legitUpDown) {
@@ -354,10 +381,7 @@ export function analyzeFaults(rungs: Rung[], parseErrors: ParseError[] = [], opt
         standard: "IEC 61131-3",
       });
     }
-    const accWritten = tags.some(
-      (t) => t.memberOf === inst.key && splitMember(t.display)?.member === "ACC" && t.writes.length > 0,
-    );
-    const reset = inst.resets.length > 0 || accWritten;
+    const reset = inst.resets.length > 0 || writtenAccumulators.has(inst.key);
     if (inst.kind === "counter" && !reset) {
       add({
         rule: "COUNTER_NO_RESET",
@@ -479,11 +503,24 @@ export function analyzeFaults(rungs: Rung[], parseErrors: ParseError[] = [], opt
   }
 
   // ---------------------------------------------------------------- per-rung condition checks
+  const conditions = new Map<Expr, ExprAnalysis>();
+  const checkCondition = (condition: Expr) => {
+    const cached = conditions.get(condition);
+    if (cached) return cached;
+    const result = analyzeExpr(condition);
+    conditions.set(condition, result);
+    return result;
+  };
   const outputsByRung = new Map<number, OutputCondition[]>();
-  for (const o of x.outputs) outputsByRung.set(o.rungIndex, [...(outputsByRung.get(o.rungIndex) ?? []), o]);
+  for (const o of x.outputs) {
+    const outputs = outputsByRung.get(o.rungIndex);
+    if (outputs) outputs.push(o);
+    else outputsByRung.set(o.rungIndex, [o]);
+  }
   rungs.forEach((rung, rungIndex) => {
     const outs = outputsByRung.get(rungIndex) ?? [];
     const instrs = [...iterInstructions(rung.body)];
+    const uncertainFrom = firstUncertainInput(instrs);
     const hasAFI = instrs.some((i) => i.mnemonic === "AFI");
     const dead: OutputCondition[] = [];
     const always: OutputCondition[] = [];
@@ -491,8 +528,9 @@ export function analyzeFaults(rungs: Rung[], parseErrors: ParseError[] = [], opt
     const dups = new Set<string>();
     const conflicts = new Set<string>();
     for (const o of outs) {
-      const a = analyzeExpr(o.condition);
       const ins = x.instructions.get(o.instrId)!.instr;
+      if (ins.index >= uncertainFrom) continue;
+      const a = checkCondition(o.condition);
       if (a.satisfiable === false) {
         dead.push(o);
         continue;
@@ -510,10 +548,8 @@ export function analyzeFaults(rungs: Rung[], parseErrors: ParseError[] = [], opt
       add({
         rule: "DEAD_RUNG",
         severity: hasAFI ? "low" : "medium",
-        title: hasAFI ? `Rung ${rung.number} is disabled with AFI` : `Rung ${rung.number} can never energize ${targetsOf(dead).join(", ")}`,
-        description: hasAFI
-          ? `Rung ${rung.number} contains AFI (always false), so its outputs never execute. This is usually left over from commissioning or testing.`
-          : `The condition ${exprToString(dead[0].condition)} can never be true, so ${targetsOf(dead).join(", ")} in rung ${rung.number} never energizes.`,
+        title: `Rung ${rung.number} always passes a false condition to ${targetsOf(dead).join(", ")}`,
+        description: `The condition ${exprToString(dead[0].condition)} can never be true. Check what each affected instruction does with a false input. A negated coil writes 1 and an ordinary coil writes 0.`,
         recommendation: hasAFI ? "Remove the AFI once testing is finished, or delete the rung if it is obsolete." : "Check the contact types and compare limits on this rung; one of them is probably inverted or swapped.",
         rungs: [rung.number],
         instrIds: dead.map((o) => o.instrId),
@@ -526,8 +562,8 @@ export function analyzeFaults(rungs: Rung[], parseErrors: ParseError[] = [], opt
       add({
         rule: "ALWAYS_TRUE",
         severity: "medium",
-        title: `Rung ${rung.number} is always true`,
-        description: `The inputs on rung ${rung.number} cannot stop power flow (condition reduces to TRUE), so ${targetsOf(always).join(", ")} is energized every scan. Typical causes: an empty branch leg bypassing contacts, a contact in parallel with its own inverse, or a compare of two constants.`,
+        title: `Rung ${rung.number} always passes a true condition to ${targetsOf(always).join(", ")}`,
+        description: `An empty branch, a contact in parallel with its inverse or a constant comparison can make this condition always true. A negated coil writes 0 and an ordinary coil writes 1.`,
         recommendation: "Remove the bypass or fix the inverted contact so the rung conditions really gate the output.",
         rungs: [rung.number],
         instrIds: always.map((o) => o.instrId),
@@ -583,15 +619,8 @@ export function analyzeFaults(rungs: Rung[], parseErrors: ParseError[] = [], opt
         basis: "rule",
       });
     }
-    // a contact repeated after an output that rewrote its tag reads a new value: not redundant
-    for (const k of [...dups]) {
-      const tag = k.slice(2);
-      const reads = instrs.filter((i) => (i.mnemonic === "XIC" || i.mnemonic === "XIO") && tagKey(i.operands[0].raw) === tag).map((i) => i.index);
-      const writes = instrs.filter((i) => roleOfMnemonic(i.mnemonic) === "out" && writeTargets(i).includes(tag)).map((i) => i.index);
-      if (writes.some((w) => w > Math.min(...reads) && w < Math.max(...reads))) dups.delete(k);
-    }
     const legs: string[] = [];
-    identicalLegs(rung.body, legs);
+    if (uncertainFrom === Infinity) identicalLegs(rung.body, legs);
     if (dups.size || legs.length) {
       const names = [...dups].map((k) => x.table.display(k.slice(2)));
       const parts = [
@@ -620,9 +649,9 @@ export function analyzeFaults(rungs: Rung[], parseErrors: ParseError[] = [], opt
     if (t.hints.includes("indicator")) continue;
     if (!(t.hints.includes("actuator") || t.physical === "output")) continue;
     if (t.writes.some((w) => w.mnemonic === "OTL")) continue;
-    const starts = positiveVarTags(o.condition).filter((k) => tagOf(k)?.hints.includes("start"));
+    const starts = positiveVarTags(o.condition).filter((k) => tagOf(k)?.hints.includes("start") && !tagOf(k)?.hints.includes("stop"));
     if (!starts.length || hasPositiveVar(o.condition, `V:${o.target}`)) continue;
-    if (analyzeExpr(o.condition).satisfiable === false) continue;
+    if (checkCondition(o.condition).satisfiable === false) continue;
     const s = x.table.display(starts[0]);
     add({
       rule: "MISSING_SEAL_IN",
@@ -650,7 +679,7 @@ export function analyzeFaults(rungs: Rung[], parseErrors: ParseError[] = [], opt
     if ((o.mnemonic !== "OTE" && o.mnemonic !== "OTL") || !o.target || interlockSeen.has(o.target)) continue;
     const t = tagOf(o.target)!;
     if (!t.hints.includes("actuator")) continue;
-    if (analyzeExpr(o.condition).satisfiable === false) continue;
+    if (checkCondition(o.condition).satisfiable === false) continue;
     let ok = hasPermissive(o.condition);
     if (!ok && o.mnemonic === "OTL") {
       ok = x.outputs.some((u) => u.mnemonic === "OTU" && u.target === o.target && hasPermissive(u.condition));
@@ -755,7 +784,7 @@ export function analyzeFaults(rungs: Rung[], parseErrors: ParseError[] = [], opt
 
   const undefinedByBase = new Map<string, TagInfo[]>();
   for (const t of tags) {
-    if (!t.memberOf || x.instances.has(t.memberOf)) continue;
+    if (!t.memberOf || !t.reads.length || x.instances.has(t.memberOf)) continue;
     const base = tagOf(t.memberOf);
     if (base && base.writes.length) continue;
     const raw = t.display.split(/[./]/).pop()!.toUpperCase();

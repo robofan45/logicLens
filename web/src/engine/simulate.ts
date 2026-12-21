@@ -5,7 +5,7 @@
 // is done on the 4th enabled scan. The Structured Text generator targets the same semantics.
 
 import { coerce, inferTypes, toDint, type DataType } from "./datatypes";
-import { classifyOperand, iterInstructions, roleOf, timerPresetMs } from "./parse";
+import { classifyOperand, iterInstructions, pyRound, roleOf, timerPresetMs } from "./parse";
 import { findInstances, splitMember, TagTable, tagKey, type Member } from "./tags";
 import type { Instr, Mnemonic, Operand, Rung, Seq } from "./types";
 import { buildXref, operandAccess } from "./xref";
@@ -222,15 +222,23 @@ export function createSimulator(rungs: Rung[], opts: SimulatorOptions = {}): Sim
   function presetOf(ins: Instr): number {
     const ms = timerPresetMs(ins);
     if (ms !== null) return ms;
-    const op = ins.operands.length === 4 ? ins.operands[2] : ins.operands[1];
-    return op?.type === "tag" ? num(op) : 0;
+    const [, base, preset] = ins.operands;
+    return ins.operands.length === 4 ? pyRound(num(base) * num(preset) * 1000, 6) : num(base);
   }
 
-  function runTimer(ins: Instr, cond: boolean, dt: number): void {
-    const t = timers.get(tagKey(ins.operands[0].raw))!;
+  function runTimer(ins: Instr, cond: boolean, ctx: Ctx): void {
+    const t = timers.get(tagKey(ins.operands[0].raw));
+    if (!t) {
+      ctx.warnings.push(`${ins.mnemonic} in ${ins.id} skipped. Expected a timer instance, got ${ins.operands[0].raw}.`);
+      return;
+    }
     const pre = presetOf(ins);
+    if (!Number.isFinite(pre) || pre < 0 || pre > 2_147_483_647) {
+      ctx.warnings.push(`${ins.mnemonic} in ${ins.id} skipped. Preset outside the supported millisecond range.`);
+      return;
+    }
     t.PRE = pre;
-    const step = (acc: number) => (pre <= 0 ? acc : Math.min(acc + dt, pre));
+    const step = (acc: number) => (pre <= 0 ? acc : Math.min(acc + ctx.dt, pre));
     switch (ins.mnemonic) {
       case "TON":
         if (cond) {
@@ -288,8 +296,12 @@ export function createSimulator(rungs: Rung[], opts: SimulatorOptions = {}): Sim
     }
   }
 
-  function runCounter(ins: Instr, cond: boolean): void {
-    const c = counters.get(tagKey(ins.operands[0].raw))!;
+  function runCounter(ins: Instr, cond: boolean, ctx: Ctx): void {
+    const c = counters.get(tagKey(ins.operands[0].raw));
+    if (!c) {
+      ctx.warnings.push(`${ins.mnemonic} in ${ins.id} skipped. Expected a counter instance, got ${ins.operands[0].raw}.`);
+      return;
+    }
     c.PRE = num(ins.operands[1]);
     if (ins.mnemonic === "CTU") {
       if (cond && !c.CU) c.ACC = toDint(c.ACC + 1);
@@ -420,12 +432,12 @@ export function createSimulator(rungs: Rung[], opts: SimulatorOptions = {}): Sim
       case "TOF":
       case "RTO":
       case "TP":
-        runTimer(ins, cond, ctx.dt);
+        runTimer(ins, cond, ctx);
         break;
       case "CTU":
       case "CTD":
       case "CTUD":
-        runCounter(ins, cond);
+        runCounter(ins, cond, ctx);
         break;
       case "RES":
         if (cond) {
@@ -508,8 +520,8 @@ export function createSimulator(rungs: Rung[], opts: SimulatorOptions = {}): Sim
   function snapshotState(): Map<string, string> {
     const s = new Map<string, string>();
     for (const [k, v] of mem) s.set(table.display(k), String(v));
-    for (const [k, t] of timers) s.set(table.display(k), `${t.DN}|${t.ACC}|${t.EN}`);
-    for (const [k, c] of counters) s.set(table.display(k), `${c.DN}|${c.ACC}`);
+    for (const [k, t] of timers) s.set(table.display(k), `${t.DN}|${t.ACC}|${t.EN}|${t.TT}|${t.PRE}`);
+    for (const [k, c] of counters) s.set(table.display(k), `${c.DN}|${c.ACC}|${c.CU}|${c.CD}|${c.PRE}|${c.OV}|${c.UN}`);
     return s;
   }
 
@@ -583,6 +595,7 @@ export function createSimulator(rungs: Rung[], opts: SimulatorOptions = {}): Sim
     },
     reset() {
       init();
+      forces.clear();
       jsrWarned.clear();
     },
   };

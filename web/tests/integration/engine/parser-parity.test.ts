@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
+
+import cases from "../../../../contract/ladder_cases.json";
 import { iterInstructions, parseProgram, timerPresetMs } from "../../../src/engine/parse";
 
 const CONTRACT_PY = path.resolve(__dirname, "../../../../contract/python");
@@ -78,12 +80,12 @@ describe.skipIf(!hasPython)("TypeScript parser == Python reference", () => {
     );
     // non-ASCII unit letters used to crash the Python reference (fixed with re.ASCII); keep them as regressions
     const formerPythonCrashes = ["XIC(A)TON(T1,T#5\u017f);", "XIC(A)TON(T1,T#5m\u017f);"];
-    const inputs = [...rng, "", "\n\n", "XIC(A)OTE(B);\n".repeat(2003), ...formerPythonCrashes];
+    const inputs = [...rng, ...cases.cases.map((c) => c.text), "", "\n\n", "XIC(A)OTE(B);\n".repeat(2003), ...formerPythonCrashes];
     const dir = mkdtempSync(path.join(tmpdir(), "llt-parity-"));
     try {
       const file = path.join(dir, "inputs.json");
       writeFileSync(file, JSON.stringify(inputs), "utf-8");
-      const stdout = execFileSync("python3", ["-I", "-c", PY, CONTRACT_PY, file], {
+      const stdout = execFileSync("python3", ["-I", "-X", "utf8", "-c", PY, CONTRACT_PY, file], {
         maxBuffer: 512 * 1024 * 1024,
         encoding: "utf-8",
       });

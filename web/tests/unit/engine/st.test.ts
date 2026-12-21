@@ -53,6 +53,17 @@ describe("identifiers and comments", () => {
     const ids = [res.identifiers[tagKey("A.B")], res.identifiers[tagKey("A_B")]];
     expect(new Set(ids.map((x) => x.toUpperCase())).size).toBe(2);
   });
+
+  it("skips already allocated suffixes when several tags sanitize to the same name", () => {
+    const { identifiers } = st("XIC(A)XIC(A_3)XIC(_A)XIC(A_)OTE(Y);");
+    expect(identifiers).toMatchObject({ A: "A", A_3: "A_3", _A: "A_2", A_: "A_4" });
+  });
+
+  it("reserves the program identifier before allocating tag names", () => {
+    const res = st("XIC(Run)OTE(LineOne);", { programName: "LineOne" });
+    expect(res.code).toContain("PROGRAM LineOne");
+    expect(res.identifiers.LINEONE).toBe("LineOne_2");
+  });
 });
 
 describe("rung translation", () => {
@@ -100,6 +111,8 @@ describe("rung translation", () => {
     expect(l.some((x) => x.startsWith("T1(IN := A AND NOT T1_RST, PT := T#100ms);"))).toBe(true);
     expect(l).toContain("T1_RST := R;");
     expect(l).toContain("C1(CU := B, R := C1_RST, PV := 3);");
+    expect(res.warnings).toEqual(expect.arrayContaining([expect.stringMatching(/RES\(C1\).*next scan/)]));
+    expect(res.code).toMatch(/WARNING: RES\(T1\).*next scan/);
   });
 
   it("merges a Rockwell CTU + CTD pair into one CTUD call", () => {
@@ -108,6 +121,7 @@ describe("rung translation", () => {
     expect(l).toContain("C1_CU := In;");
     expect(l).toContain("C1_CD := Out;");
     expect(l.filter((x) => x.startsWith("C1(")).length).toBe(1);
+    expect(res.warnings.join(" ")).toContain("combines CTU and CTD");
   });
 
   it("translates a reused timer only once and warns", () => {
@@ -155,13 +169,35 @@ describe("rung translation", () => {
   it("wraps forward jumps and MCR zones and stops at END", () => {
     const res = st("XIC(Skip)JMP(L1);\nXIC(A)OTE(B);\nLBL(L1)XIC(A)OTE(C);\nXIC(Z)MCR();\nXIC(A)OTE(D);\nMCR();\nEND();\nXIC(A)OTE(E);");
     const l = lines(res.code);
-    expect(l).toContain("JMP_L1_0 := FALSE;");
-    expect(l).toContain("JMP_L1_0 := Skip;");
-    expect(l).toContain("IF NOT (JMP_L1_0) THEN");
+    expect(l).toContain("JMP_Target := 0;");
+    expect(l).toContain("IF Skip THEN");
+    expect(l).toContain("JMP_Target := 2;");
+    expect(l).toContain("IF JMP_Target <= 1 THEN");
     expect(l).toContain("MCR_3 := Z;");
     expect(l).toEqual(expect.arrayContaining(["IF MCR_3 THEN", "D := A;", "ELSE", "D := FALSE;"]));
     expect(res.code).toMatch(/END in rung 6: 1 rung\(s\) after it are not translated/);
     expect(res.code).not.toMatch(/\bE := A/);
+  });
+
+  it("runs past a jumped-over END and clears the destination on every scan", () => {
+    const vm = new StInterpreter(st("XIC(Skip)JMP(L1);OTE(Before);END();LBL(L1)ADD(Count,1,Count);").code);
+    vm.set("Skip", true);
+    vm.scan(10);
+    expect(vm.get("Before")).toBe(false);
+    expect(vm.get("Count")).toBe(1);
+    vm.set("Skip", false);
+    vm.scan(10);
+    expect(vm.get("Before")).toBe(true);
+    expect(vm.get("Count")).toBe(1);
+  });
+
+  it("keeps overlapping forward jumps linear in the number of rungs", () => {
+    const { code } = st("XIC(Skip)JMP(Finish);\n".repeat(1000) + "LBL(Finish)OTE(Result);");
+    expect(code.length).toBeLessThan(150_000);
+    const vm = new StInterpreter(code);
+    vm.set("Skip", true);
+    vm.scan(10);
+    expect(vm.get("Result")).toBe(true);
   });
 
   it("comments out backward jumps, missing labels and JSR with warnings", () => {
@@ -208,6 +244,32 @@ describe("generated code runs", () => {
 });
 
 describe("unread operands", () => {
+  it("warns about missing or incompatible instance names without emitting invalid FB calls", () => {
+    const { code, warnings } = st("TON(?,100);TON(?,200);CTU(5,10);CTU(Mixed,2);TON(Mixed,3);OTE(?);");
+    expect(code).not.toContain("undefined");
+    expect(code).toContain("WARNING: unread operands");
+    expect(warnings.join(" ")).toMatch(/instance/);
+    const vm = new StInterpreter(code);
+    vm.scan(10);
+  });
+
+  it("applies time base scaling to dynamic SLC presets", () => {
+    const { code } = st("TON(T1,0.01,Count,0);TON(T2,Base,20,0);");
+    const vm = new StInterpreter(code);
+    vm.set("Count", 20);
+    vm.set("Base", 0.01);
+    vm.scan(100);
+    vm.scan(100);
+    for (const tag of ["T1", "T2"]) expect(vm.fb(tag)).toMatchObject({ ET: 100, Q: false });
+  });
+
+  it("omits overflowing timer calls instead of printing non-finite time literals", () => {
+    const { code, warnings } = st("TON(T1,1e308,10,0);");
+    expect(code).not.toMatch(/Infinity|NaN/);
+    expect(warnings[0]).toMatch(/preset outside/);
+    new StInterpreter(code);
+  });
+
   it("never translates a ? silently: header warning, warning list and an inline marker on the preset", () => {
     const { code, warnings } = toStructuredText(parseProgram("XIC(A)TON(T1,?,0);\nXIC(?)OTE(B);").rungs);
     expect(warnings[0]).toMatch(/Unread operands/);

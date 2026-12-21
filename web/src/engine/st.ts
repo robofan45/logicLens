@@ -7,7 +7,7 @@
 
 import { inferTypes } from "./datatypes";
 import { iterInstructions, roleOf, timerPresetMs } from "./parse";
-import { findInstances, splitMember, tagKey, type Instance, type Member } from "./tags";
+import { COUNTER_MNEMONICS, findInstances, splitMember, tagKey, TIMER_MNEMONICS, type Instance, type Member } from "./tags";
 import type { Instr, Operand, Rung, Seq } from "./types";
 import { buildXref, operandAccess } from "./xref";
 
@@ -59,11 +59,15 @@ export function commentSafe(text: string): string {
 
 class Names {
   private readonly used = new Set<string>();
+  private readonly nextSuffix = new Map<string, number>();
+
   alloc(base: string): string {
     const clean = sanitizeIdentifier(base);
+    const key = clean.toUpperCase();
     let name = clean;
-    let n = 2;
+    let n = this.nextSuffix.get(key) ?? 2;
     while (this.used.has(name.toUpperCase())) name = `${clean}_${n++}`;
+    this.nextSuffix.set(key, n);
     this.used.add(name.toUpperCase());
     return name;
   }
@@ -153,6 +157,7 @@ export function toStructuredText(rungs: Rung[], opts: StOptions = {}): StResult 
   const types = inferTypes(rungs, instances);
   const xref = buildXref(rungs);
   const names = new Names();
+  const prog = names.alloc(opts.programName ?? "LogicLens");
   const warnings: string[] = [];
   let sawUnknown = false;
   const ident = new Map<string, string>();
@@ -163,6 +168,7 @@ export function toStructuredText(rungs: Rung[], opts: StOptions = {}): StResult 
   for (const rung of rungs) {
     for (const ins of iterInstructions(rung.body)) {
       ins.operands.forEach((o) => {
+        if (o.type === "unknown") sawUnknown = true;
         if (o.type !== "tag") return;
         const key = tagKey(o.raw);
         if (!display.has(key)) display.set(key, o.raw);
@@ -187,6 +193,14 @@ export function toStructuredText(rungs: Rung[], opts: StOptions = {}): StResult 
   const rstName = new Map<string, string>();
   for (const inst of instances.values()) {
     if (!inst.resets.length) continue;
+    const call = xref.instructions.get(inst.instrIds[0])!;
+    const lateReset = inst.resets.some((id) => {
+      const reset = xref.instructions.get(id)!;
+      return reset.rungIndex > call.rungIndex || (reset.rungIndex === call.rungIndex && reset.instr.index > call.instr.index);
+    });
+    if (lateReset && !["TP", "TOF"].includes(inst.mnemonics[0])) {
+      warnings.push(`RES(${inst.display}) follows the function block call. The exported reset takes effect on the next scan.`);
+    }
     const n = names.alloc(`${ident.get(inst.key)}_RST`);
     rstName.set(inst.key, n);
     decls.push({ name: n, type: "BOOL", note: `RES(${inst.display}) request` });
@@ -194,7 +208,8 @@ export function toStructuredText(rungs: Rung[], opts: StOptions = {}): StResult 
   // Rockwell CTU + CTD on one counter: the conditions meet in one CTUD call
   const splitCounter = new Map<string, { cu: string; cd: string; callAt: string }>();
   for (const inst of instances.values()) {
-    if (inst.kind === "counter" && inst.mnemonics.includes("CTU") && inst.mnemonics.includes("CTD")) {
+    if (inst.kind === "counter" && inst.instrIds.length === 2 && inst.mnemonics.includes("CTU") && inst.mnemonics.includes("CTD")) {
+      warnings.push(`${inst.display} combines CTU and CTD at the second instruction. Check the preset and any reads between the two instructions.`);
       const cu = names.alloc(`${ident.get(inst.key)}_CU`);
       const cd = names.alloc(`${ident.get(inst.key)}_CD`);
       decls.push({ name: cu, type: "BOOL", note: `count-up condition of ${inst.display}` });
@@ -345,14 +360,22 @@ export function toStructuredText(rungs: Rung[], opts: StOptions = {}): StResult 
   function presetTime(ins: Instr): string {
     const ms = timerPresetMs(ins);
     if (ms !== null) return fmtTime(ms);
-    const op = ins.operands.length === 4 ? ins.operands[2] : ins.operands[1];
-    if (op.type === "tag") return `DINT_TO_TIME(${asDint(numeric(op))})`;
-    sawUnknown = true;
-    return "T#0ms (* ? unread preset *)";
+    const [, op, pre] = ins.operands;
+    if (op.type === "unknown" || (ins.operands.length === 4 && pre.type === "unknown")) return "T#0ms (* ? unread preset *)";
+    if (ins.operands.length === 4) {
+      return `DINT_TO_TIME(TRUNC(${asReal(numeric(op))} * ${asReal(numeric(pre))} * 1000.0))`;
+    }
+    return `DINT_TO_TIME(${asDint(numeric(op))})`;
   }
 
-  function outputStmts(ins: Instr, cond: SX, rungNo: number, jumpFlags: Map<string, string>, zoneFlags: Map<string, string>): string[] {
+  function outputStmts(ins: Instr, cond: SX, rungNo: number): string[] {
     const ops = ins.operands;
+    const kind = TIMER_MNEMONICS.has(ins.mnemonic) ? "timer" : COUNTER_MNEMONICS.has(ins.mnemonic) ? "counter" : null;
+    if (kind && instances.get(tagKey(ops[0].raw))?.kind !== kind) {
+      const message = `${ins.mnemonic} in rung ${rungNo} not translated. Expected a ${kind} instance, got ${ops[0].raw}.`;
+      warnings.push(message);
+      return [`(* ${commentSafe(message)} *)`];
+    }
     switch (ins.mnemonic) {
       case "OTE":
         return [assignBit(ops[0], cond)];
@@ -375,6 +398,11 @@ export function toStructuredText(rungs: Rung[], opts: StOptions = {}): StResult 
       case "RTO": {
         const key = tagKey(ops[0].raw);
         const n = ident.get(key)!;
+        const ms = timerPresetMs(ins);
+        if (ms !== null && (!Number.isFinite(ms) || ms < 0 || ms > 2_147_483_647)) {
+          warnings.push(`${ins.mnemonic} in rung ${rungNo} has a preset outside the supported millisecond range and was omitted.`);
+          return [`(* ${ins.mnemonic} not translated. Check the preset. *)`];
+        }
         if (called.has(key)) {
           warnings.push(`${ops[0].raw} is driven by more than one timer instruction; only the first (rung ${xref.instructions.get(instances.get(key)!.instrIds[0])!.rung}) is translated`);
           return [`(* ${ins.mnemonic}(${commentSafe(ops[0].raw)}) in rung ${rungNo}: instance already called this scan - not translated *)`];
@@ -449,8 +477,10 @@ export function toStructuredText(rungs: Rung[], opts: StOptions = {}): StResult 
         return ifStmt(cond, [assignNum(ops[1], src)]);
       }
       case "JMP": {
-        const flag = jumpFlags.get(ins.id);
-        return flag ? [`${flag} := ${render(cond)};`] : [`(* JMP(${commentSafe(ops[0].raw)}) not translated (backward or missing label) *)`];
+        const target = jumpTargets.get(ins.id);
+        return target === undefined
+          ? [`(* JMP(${commentSafe(ops[0].raw)}) not translated (backward or missing label) *)`]
+          : ifStmt(cond, [`${nextRung} := ${target};`]);
       }
       case "JSR":
         warnings.push(`JSR(${ops[0].raw}) is not translated`);
@@ -546,7 +576,7 @@ export function toStructuredText(rungs: Rung[], opts: StOptions = {}): StResult 
     }
   }
 
-  function genRung(rung: Rung, base: SX, jumpFlags: Map<string, string>, zoneFlags: Map<string, string>): string[] {
+  function genRung(rung: Rung, base: SX): string[] {
     const out: string[] = [];
     if (!needsTemps(rung)) {
       const pre: string[] = [];
@@ -557,7 +587,7 @@ export function toStructuredText(rungs: Rung[], opts: StOptions = {}): StResult 
           if (item.kind === "instr") {
             const condIn = sAnd(b, local);
             if (roleOf(item.mnemonic) === "in") local = sAnd(local, inputTest(item, condIn, pre, rung.number));
-            else stmts.push(...outputStmts(item, condIn, rung.number, jumpFlags, zoneFlags));
+            else stmts.push(...outputStmts(item, condIn, rung.number));
           } else {
             const legBase = sAnd(b, local);
             local = sAnd(local, sOr(...item.legs.map((l) => walk(l, legBase))));
@@ -589,7 +619,7 @@ export function toStructuredText(rungs: Rung[], opts: StOptions = {}): StResult 
             const test = inputTest(item, cur, pre, rung.number);
             out.push(...pre);
             cur = temp(sAnd(cur, test));
-          } else out.push(...outputStmts(item, cur, rung.number, jumpFlags, zoneFlags));
+          } else out.push(...outputStmts(item, cur, rung.number));
         } else {
           const legs = item.legs.map((l) => gen(l, cur));
           cur = temp(sOr(...legs));
@@ -602,27 +632,35 @@ export function toStructuredText(rungs: Rung[], opts: StOptions = {}): StResult 
   }
 
   // ---------------------------------------------------------------- program structure
-  const endIndex = rungs.findIndex((r) => [...iterInstructions(r.body)].some((i) => i.mnemonic === "END"));
-  const last = endIndex >= 0 ? endIndex : rungs.length - 1;
-  const labelIdx = new Map<string, number>();
-  rungs.forEach((r, idx) => {
-    for (const i of iterInstructions(r.body)) if (i.mnemonic === "LBL" && !labelIdx.has(tagKey(i.operands[0].raw))) labelIdx.set(tagKey(i.operands[0].raw), idx);
-  });
-  const jumpFlags = new Map<string, string>();
-  const guards: string[][] = rungs.map(() => []);
-  rungs.forEach((r, idx) => {
+  // A single destination per scan keeps overlapping forward jumps linear in
+  // program size. A jump can also skip an END and reach a later label.
+  const jumpTargets = new Map<string, number>();
+  const guardedEnds = new Set<number>();
+  let nextRung: string | null = null;
+  let firstJump = rungs.length;
+  let furthestJump = 0;
+  let endIndex = -1;
+  for (const [idx, r] of rungs.entries()) {
+    const canSkip = idx < furthestJump;
     for (const i of iterInstructions(r.body)) {
+      if (i.mnemonic === "END") {
+        if (canSkip) guardedEnds.add(idx);
+        else endIndex = idx;
+      }
       if (i.mnemonic !== "JMP") continue;
-      const target = labelIdx.get(tagKey(i.operands[0].raw));
+      const target = xref.labels.get(tagKey(i.operands[0].raw))?.lbl[0]?.rungIndex;
       if (target === undefined || target <= idx) {
         warnings.push(`JMP(${i.operands[0].raw}) in rung ${r.number} is ${target === undefined ? "missing its label" : "a backward jump"} and is not translated`);
         continue;
       }
-      const flag = helper(`JMP_${i.operands[0].raw}_${r.number}`, "BOOL", `JMP(${commentSafe(i.operands[0].raw)}) in rung ${r.number}`);
-      jumpFlags.set(i.id, flag);
-      for (let k = idx + 1; k < target; k++) guards[k].push(flag);
+      nextRung ??= helper("JMP_Target", "DINT", "next rung index after a forward jump");
+      firstJump = Math.min(firstJump, idx);
+      furthestJump = Math.max(furthestJump, target);
+      jumpTargets.set(i.id, target);
     }
-  });
+    if (endIndex >= 0) break;
+  }
+  const last = endIndex >= 0 ? endIndex : rungs.length - 1;
   // MCR zones: conditional MCR opens, unconditional MCR closes
   const zoneFlags = new Map<string, string>();
   const zoneStart = new Map<number, string>();
@@ -648,7 +686,10 @@ export function toStructuredText(rungs: Rung[], opts: StOptions = {}): StResult 
   });
 
   const body: string[] = [];
-  if (jumpFlags.size) body.push(...[...jumpFlags.values()].map((f) => `${f} := FALSE;`));
+  if (nextRung) {
+    body.push(`${nextRung} := 0;`);
+    for (const flag of zoneFlags.values()) body.push(`${flag} := TRUE;`);
+  }
   const indent = (ls: string[], n = 1) => ls.map((l) => `${"  ".repeat(n)}${l}`);
   let k = 0;
   while (k <= last && k < rungs.length) {
@@ -680,23 +721,23 @@ export function toStructuredText(rungs: Rung[], opts: StOptions = {}): StResult 
     const r = rungs[idx];
     const head: string[] = [`(* Rung ${r.number}${r.comment ? `: ${commentSafe(r.comment.split("\n")[0])}` : ""} *)`];
     if (r.comment) for (const extra of r.comment.split("\n").slice(1)) head.push(`(* ${commentSafe(extra)} *)`);
-    const code = genRung(r, base, jumpFlags, zoneFlags);
+    const code = genRung(r, base);
+    if (guardedEnds.has(idx)) code.push(`${nextRung} := ${rungs.length};`);
     if (!code.length) code.push("(* no effect *)");
-    const g = guards[idx];
-    if (!g.length) return [...head, ...code];
-    return [...head, `IF NOT (${g.join(" OR ")}) THEN`, ...indent(code), "END_IF;"];
+    if (idx <= firstJump || code.every((line) => line.startsWith("(*"))) return [...head, ...code];
+    return [...head, `IF ${nextRung} <= ${idx} THEN`, ...indent(code), "END_IF;"];
   }
 
   // ---------------------------------------------------------------- assemble
-  const prog = sanitizeIdentifier(opts.programName ?? "LogicLens");
   if (sawUnknown) {
-    warnings.unshift("Unread operands (?) are translated as FALSE / 0 / T#0ms; fill them in before using this code");
+    warnings.unshift("Unread operands (?) use FALSE / 0 / T#0ms or skip the affected write. Fill them in before using this code.");
   }
   const header = [
     "(* LogicLens Structured Text - IEC 61131-3 *)",
     ...(opts.generatedAt ? [`(* Generated ${commentSafe(opts.generatedAt)} *)`] : []),
     `(* ${rungs.length} rung(s). ADVISORY: verify on the target platform before use. *)`,
-    ...(sawUnknown ? ["(* WARNING: unread operands (?) were translated as FALSE / 0 / T#0ms. Fill them in first. *)"] : []),
+    ...(sawUnknown ? ["(* WARNING: unread operands (?) use FALSE / 0 / T#0ms or skip the affected write. Fill them in first. *)"] : []),
+    ...[...new Set(warnings.slice(sawUnknown ? 1 : 0))].map((w) => `(* WARNING: ${commentSafe(w)} *)`),
   ];
   const width = Math.max(4, ...decls.map((d) => d.name.length));
   const varLines = decls.map((d) => `  ${d.name.padEnd(width)} : ${d.type}; (* ${commentSafe(d.note)} *)`);

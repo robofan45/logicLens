@@ -40,6 +40,14 @@ describe("satisfiability and tautology", () => {
     expect(analyzeExpr(many, 16)).toMatchObject({ satisfiable: null, tautology: null, atoms: 20 });
   });
 
+  it("solves flat mixed-polarity conditions at the variable limit", () => {
+    const literals = Array.from({ length: 16 }, (_, i) => i % 2 ? E.v(`T${i}`) : E.not(E.v(`T${i}`)));
+    expect(analyzeExpr(E.and(...literals))).toEqual({ satisfiable: true, tautology: false, atoms: 16 });
+    expect(analyzeExpr(E.or(...literals))).toEqual({ satisfiable: true, tautology: false, atoms: 16 });
+    expect(analyzeExpr(E.and(...literals, E.v("T0"))).satisfiable).toBe(false);
+    expect(analyzeExpr(E.or(...literals, E.v("T0"))).tautology).toBe(true);
+  });
+
   it("still decides constants without enumeration", () => {
     expect(analyzeExpr(E.t)).toMatchObject({ satisfiable: true, tautology: true, atoms: 0 });
     expect(analyzeExpr(E.f)).toMatchObject({ satisfiable: false, tautology: false, atoms: 0 });

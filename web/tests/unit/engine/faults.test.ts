@@ -104,6 +104,16 @@ describe("COUNTER_PRESET_INVALID and COUNTER_NO_RESET", () => {
 });
 
 describe("DEAD_RUNG, CONTRADICTORY_CONTACTS, ALWAYS_TRUE, UNCONDITIONAL_OUTPUT", () => {
+  it("does not treat a contact as unchanged across an intervening write", () => {
+    expect(rules("XIO(A)OTE(A)XIC(A)OTE(Result);")).not.toContain("DEAD_RUNG");
+    expect(rules("LES(N,3)MOV(4,N)GRT(N,3)OTE(Result);")).not.toContain("DEAD_RUNG");
+  });
+
+  it("avoids false redundancy findings for outputs and unknown contacts", () => {
+    expect(rules("[ADD(X,1,X),ADD(X,1,X)];")).not.toContain("REDUNDANT_CONTACT");
+    expect(rules("XIC(?)XIC(?)OTE(Y);")).not.toContain("REDUNDANT_CONTACT");
+  });
+
   it("fires DEAD_RUNG for an unsatisfiable condition", () => {
     const f = find("XIC(A)XIO(A)OTE(Y);", "DEAD_RUNG")!;
     expect(f.severity).toBe("medium");
@@ -114,6 +124,10 @@ describe("DEAD_RUNG, CONTRADICTORY_CONTACTS, ALWAYS_TRUE, UNCONDITIONAL_OUTPUT",
   });
   it("treats AFI as a deliberate disable (low)", () => {
     expect(find("AFI()XIC(A)OTE(Y);", "DEAD_RUNG")?.severity).toBe("low");
+  });
+  it("explains the input condition without inverting negated coil behaviour", () => {
+    expect(find("AFI()NCOIL(Y);", "DEAD_RUNG")?.description).toContain("negated coil writes 1");
+    expect(find("XIC(1)NCOIL(Y);", "ALWAYS_TRUE")?.description).toContain("negated coil writes 0");
   });
   it("fires CONTRADICTORY_CONTACTS for one dead leg in an otherwise live rung", () => {
     const fs = run("XIC(A)[XIO(A)XIC(B),XIC(C)]OTE(Y);").findings.map((f) => f.rule);
