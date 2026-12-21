@@ -18,9 +18,11 @@ def render(report: dict) -> str:
              "| images | " + " | ".join(str(report["counts"][s]) for s in splits) + " |",
              "| labels | " + " | ".join(str(sum(hist[s].values())) for s in splits) + " |",
              "| long side px (min/median/max) | " + " | ".join(
-                 "{min}/{median}/{max}".format(**report["image_size"][s]) for s in splits) + " |",
+                 "{min}/{median}/{max}".format(**report["image_size"][s]) if s in report["image_size"]
+                 else "n/a" for s in splits) + " |",
              "| smallest contact at imgsz, px (min/p05/median) | " + " | ".join(
-                 "{min}/{p05}/{median}".format(**report["symbol_px_at_imgsz"][s]) for s in splits) + " |",
+                 "{min}/{p05}/{median}".format(**report["symbol_px_at_imgsz"][s]) if s in report["symbol_px_at_imgsz"]
+                 else "n/a" for s in splits) + " |",
              "", "## Styles, platforms, augmentation (train)", "",
              f"styles: {json.dumps(report['styles']['train'])}", "",
              f"platforms: {json.dumps(report['platforms']['train'])}", "",

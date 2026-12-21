@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import collections
 import json
+from itertools import zip_longest
 import mimetypes
 import pathlib
 import sys
@@ -72,7 +73,7 @@ def score(gt_text: str, pred_rungs: list[str]) -> dict:
         for j in range(min(len(g[0]), len(p[0]))):
             if g[0][j] != p[0][j]:
                 continue
-            for a, b in zip(g[1][j], p[1][j]):
+            for a, b in zip_longest(g[1][j], p[1][j]):
                 out["ops"] += 1
                 out["ops_ok"] += int(a == b)
         out["pred_ops"] += sum(len(ops) for ops in p[1])
@@ -100,15 +101,20 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--url", default="http://127.0.0.1:8000")
     ap.add_argument("--data", type=pathlib.Path, default=ML / "data" / "v2")
-    ap.add_argument("--split", default="test")
+    ap.add_argument("--split", default="test", choices=["train", "val", "test"])
     ap.add_argument("--limit", type=int, default=0, help="0 = all")
     ap.add_argument("--out", type=pathlib.Path, default=ML / "reports" / "e2e_eval.json")
     a = ap.parse_args(argv)
-    host = urllib.parse.urlparse(a.url).hostname or ""
-    if host not in LOOPBACK:
+    target = urllib.parse.urlparse(a.url)
+    host = target.hostname or ""
+    if target.scheme not in {"http", "https"} or host not in LOOPBACK:
         print(f"refusing to send images to {host!r}: loopback only", file=sys.stderr)
         return 2
     metas = sorted((a.data / "meta" / a.split).glob("*.json"))
+    if not metas:
+        ap.error(f"no metadata for split {a.split!r} under {a.data}")
+    if a.limit < 0:
+        ap.error("--limit must be nonnegative")
     if a.limit:
         metas = metas[: a.limit]
     total = collections.Counter()
@@ -118,8 +124,11 @@ def main(argv=None) -> int:
     n_aug: collections.Counter = collections.Counter()
     failures, t0, worst = 0, time.time(), []
     for m in metas:
-        meta = json.loads(m.read_text())
-        img = a.data / "images" / a.split / meta["image"]
+        meta = json.loads(m.read_text(encoding="utf-8"))
+        folder = (a.data / "images" / a.split).resolve()
+        img = (folder / meta["image"]).resolve()
+        if img.parent != folder or img.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
+            ap.error(f"invalid image path in {m}")
         try:
             res = post_image(a.url, img)
             pred = [r["text"] for r in res.get("rungs", [])]
@@ -148,7 +157,7 @@ def main(argv=None) -> int:
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(report, indent=1))
     print(json.dumps({k: report[k] for k in ("overall", "by_style", "by_augmentation", "elapsed_s", "request_failures")}, indent=1))
-    return 0
+    return int(failures > 0)
 
 
 if __name__ == "__main__":

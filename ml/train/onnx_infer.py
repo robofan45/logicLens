@@ -1,11 +1,12 @@
 """ONNX inference exactly as the backend runs it (letterbox, /255, decode, class-wise NMS).
 
 Uses backend/app/engines/yolo_onnx.py when importable so the numbers measured here are the
-backend's; falls back to an identical local copy (kept in sync by tests/unit/test_onnx_infer.py).
+backend's; falls back to an identical local copy (kept in sync by tests/unit/test_train_tools.py).
 """
 from __future__ import annotations
 
 import sys
+from functools import cache
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
@@ -20,7 +21,7 @@ def _local_letterbox(img: Image.Image, new_hw: Tuple[int, int]):
     new_h, new_w = new_hw
     w, h = img.size
     ratio = min(new_w / w, new_h / h)
-    unpad_w, unpad_h = int(round(w * ratio)), int(round(h * ratio))
+    unpad_w, unpad_h = max(1, round(w * ratio)), max(1, round(h * ratio))
     dw, dh = (new_w - unpad_w) / 2.0, (new_h - unpad_h) / 2.0
     resized = img if (unpad_w, unpad_h) == (w, h) else img.resize((unpad_w, unpad_h), Image.BILINEAR)
     canvas = Image.new("RGB", (new_w, new_h), (PAD_VALUE, PAD_VALUE, PAD_VALUE))
@@ -52,13 +53,13 @@ def _local_decode(output, conf_thres, iou_thres, ratio, pad, orig_size, nc, max_
     scores = preds[:, 4:]
     cls = scores.argmax(axis=1)
     conf = scores[np.arange(len(scores)), cls]
-    mask = conf >= conf_thres
+    mask = (conf >= conf_thres) & np.isfinite(conf) & np.isfinite(preds[:, :4]).all(axis=1)
     preds, cls, conf = preds[mask], cls[mask], conf[mask]
     cx, cy, bw, bh = preds[:, 0], preds[:, 1], preds[:, 2], preds[:, 3]
     xyxy = np.stack([cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2], axis=1)
     if len(xyxy) == 0:
         return []
-    offset = cls[:, None].astype(np.float32) * (float(np.abs(xyxy).max()) + 1.0)
+    offset = cls[:, None].astype(np.float32) * (float(np.ptp(xyxy)) + 1.0)
     keep = _local_nms(xyxy + offset, conf, iou_thres)[:max_det]
     dw, dh = pad
     width, height = orig_size
@@ -80,6 +81,7 @@ _CONTACTS = {"XIC", "XIO", "P", "N", "LBL"}
 _COILS = {"OTE", "OTL", "OTU", "NCOIL", "RES", "JMP", "MCR", "END"}
 
 
+@cache
 def _families():
     import json
     classes = json.loads((REPO / "contract" / "classes.json").read_text())["classes"]
@@ -121,7 +123,7 @@ def backend_functions():
                     decode_yolov8(output, conf_thres=conf_thres, iou_thres=iou_thres, ratio=ratio, pad=pad,
                                   orig_size=orig_size, nc=nc)]
         return letterbox, decode, "backend"
-    except Exception:  # pragma: no cover - backend deps missing
+    except ModuleNotFoundError:  # pragma: no cover - backend deps missing
         return _local_letterbox, _local_decode, "local"
 
 
@@ -136,7 +138,10 @@ class OnnxDetector:
         inp = self.sess.get_inputs()[0]
         self.name = inp.name
         self.hw = (int(inp.shape[2]), int(inp.shape[3]))
-        self.nc = int(self.sess.get_outputs()[0].shape[1]) - 4
+        self.nc = len(_families())
+        output_shape = self.sess.get_outputs()[0].shape
+        if len(output_shape) != 3 or self.nc + 4 not in output_shape[1:]:
+            raise ValueError(f"model output {output_shape} does not match the {self.nc} detector classes")
         self.conf, self.iou = conf, iou
         self.letterbox, self.decode, self.impl = backend_functions()
 

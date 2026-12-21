@@ -15,6 +15,7 @@ import io
 import json
 import random
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
@@ -164,7 +165,7 @@ def _finish(seed: int, split: str, index: int, rng: random.Random, comp: Composi
         "augment": aug_params, "llt": comp.program_text, "rungs": rung_meta, "instructions": instructions,
         "structures": structures, "decor": decor,
         "style_params": {"ss": s.ss, "split_address": s.split_address, "coil_shape": s.coil_shape,
-                         "fonts": [s.f_op.path and s.f_op.path.rsplit("/", 1)[-1], s.f_box.path and s.f_box.path.rsplit("/", 1)[-1]],
+                         "fonts": [Path(f.path).name if f.path else None for f in (s.f_op, s.f_box)],
                          "highlight": bool(s.highlight), "stubs": s.stubs, "rung_label": s.rung_label},
     }
     return Sample(split, index, stem, image, labels, meta, ext, jpeg_q)

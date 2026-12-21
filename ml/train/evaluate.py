@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import statistics
 import sys
 import time
@@ -17,10 +18,13 @@ sys.path.insert(0, str(ML_DIR))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
-def latency(model_path: Path, images, threads: int, warmup: int = 3):
+def latency(model_path: Path, images: list[Path], threads: int, warmup: int = 3) -> dict:
     from PIL import Image
     from onnx_infer import OnnxDetector
+    if not images:
+        raise ValueError("latency measurement needs at least one image")
     det = OnnxDetector(model_path, threads=threads)
+    warmup = min(warmup, len(images) - 1)
     times = []
     for i, p in enumerate(images):
         img = Image.open(p).convert("RGB")
@@ -31,7 +35,7 @@ def latency(model_path: Path, images, threads: int, warmup: int = 3):
             times.append(dt)
     times.sort()
     return {"threads": threads, "images": len(times), "mean_ms": round(statistics.fmean(times), 1),
-            "p50_ms": round(times[len(times) // 2], 1), "p95_ms": round(times[int(len(times) * 0.95) - 1], 1),
+            "p50_ms": round(statistics.median(times), 1), "p95_ms": round(times[math.ceil(len(times) * 0.95) - 1], 1),
             "impl": det.impl}
 
 
@@ -45,6 +49,8 @@ def main(argv=None) -> int:
     ap.add_argument("--out", type=Path, default=ML_DIR / "models" / "metrics.json")
     ap.add_argument("--project", type=Path, default=ML_DIR / "runs")
     a = ap.parse_args(argv)
+    if a.latency_images < 1:
+        ap.error("--latency-images must be positive")
 
     import ultralytics.utils.torch_utils as tu
     from ultralytics import YOLO
@@ -65,7 +71,8 @@ def main(argv=None) -> int:
                                       "mAP50": round(float(ap50), 4), "mAP50-95": round(float(ap), 4),
                                       "instances": int(m.nt_per_class[int(cid)]) if hasattr(m, "nt_per_class") else None}
     split_dir = Path(a.data).resolve().parent / "images" / a.split
-    images = sorted(split_dir.iterdir())[: a.latency_images]
+    images = sorted(p for p in split_dir.iterdir() if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"})
+    images = images[:a.latency_images]
     result = {
         "model": a.model.name, "split": a.split, "imgsz": a.imgsz,
         "overall": {"precision": round(float(box.mp), 4), "recall": round(float(box.mr), 4),

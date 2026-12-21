@@ -25,17 +25,37 @@ ml/
   models/               logiclens-yolov8n.onnx, model_card.md, metrics.json, *.export.json
   reports/              sample_prediction.png/.json, stress.json, dataset_report.md
   tests/unit, tests/integration   pytest (markers by folder: pytest -m unit / -m integration)
-  legacy/               the v1 generator and data (kept for reference; do not train on it)
 ```
 
 ## Quick start
 
+### CPU tests and bundled model
+
+In a fresh Python 3.13 environment, run these commands from the repository root.
+The test requirements include the backend so the assembler and decoder comparisons run.
+Install Tesseract with English language data for real OCR. The detector works without OCR.
+
 ```bash
 cd ml
-pip install -r requirements.txt                       # generator, tests, export, evaluation
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu   # CPU training only
-python -m pytest -m unit                               # ~1 min
-python -m pytest -m integration                        # ~1 min, includes the backend assembler conformance test
+python -m pip install -r requirements-test.txt
+python -m pip check
+python -m pytest
+python train/predict_sample.py --out ../sample-check.png
+```
+
+The optional checksum test skips when `train/weights/yolov8n.pt` is absent.
+The bundled ONNX detector tests still run.
+
+### Training and export
+
+Use a separate environment for training. Ultralytics installs `opencv-python`, which
+shares the `cv2` module with the headless wheel used for CPU tests. Install the CPU
+build of PyTorch first when training on a CPU. Run the following from `ml/`.
+
+```bash
+python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -r requirements.txt
+python -m pip check
 
 # dataset (deterministic for a seed; --workers N only changes speed)
 python -m generator.generate --out data/v2 --n-train 2000 --n-val 300 --n-test 300 --seed 1 --imgsz-hint 736
@@ -57,7 +77,7 @@ python train/predict_sample.py --model models/logiclens-yolov8n.onnx
 | training | YOLOv8n from COCO, 736 px, 2 CPU threads, 1.6 h budget -> 6.3 epochs (97 min wall) |
 | test split (synthetic) | P 0.844, R 0.859, **mAP50 0.891, mAP50-95 0.821**; contacts/coils/END/JSR/MCR ~0.99 mAP50; weakest: rails, XOR, GEQ, LEQ, AND |
 | latency (CPU, backend pipeline) | p50 135 ms (1 thread), 96 ms (2 threads) |
-| real RSLogix 500 screenshot | 14/14 objects detected with the right class, 0 false positives; with the backend assembler + Tesseract all 3 rungs exact (the backend's model integration test passes) |
+| real RSLogix 500 screenshot | All 14 labels matched the correct class and 13 reached IoU ≥ 0.5. Tesseract and the backend assembler reconstructed all 3 rungs exactly. |
 
 ## The dataset (v2)
 
@@ -113,7 +133,7 @@ role - operand, bit, desc, box_title, box_desc, box_row, box_value, stub - strin
 That is enough to run the backend assembler on ground-truth boxes, without a model (see
 `tests/integration/test_backend_assembler.py`).
 
-**Augmentation** (75 % of images; 40 % light, 25 % heavy): scale 0.75-1.3, rotation <= 2 deg,
+**Augmentation** applies to 65 % of images (40 % light, 25 % heavy). It includes scale 0.75-1.3, rotation <= 2 deg,
 mild perspective, padding/bezel, uneven lighting, brightness/contrast/gamma, colour cast,
 screen-photo moire (with LCD sub-pixel stripes), blur, Gaussian noise, JPEG 35-95. Each
 element's ink hull goes through the same homography (pixel-edge coordinates, OpenCV's half-pixel
@@ -140,25 +160,17 @@ canvas (larger symbols). The real sample (892 x 508, 17 px contacts) lands at 14
 Settings: the backend reads the input size from the model (static 736), so `LOGICLENS_YOLO_IMGSZ`
 is not needed; `yolo_conf=0.25`, `yolo_iou=0.45` are reasonable for this model.
 
-### What the assembler author should know (found by the conformance test)
+### Assembler conformance
 
-With ground-truth boxes and ideal OCR the assembler rebuilds every program that avoids the three
-cases below exactly; each case is pinned by a strict xfail that will start failing once fixed:
+The integration tests require exact reconstruction of 150 unaugmented synthetic programs
+from ground-truth boxes and ideal OCR. They also cover quoted TIA names, optional IEC
+timer operands, and unconditional move instructions below other outputs. This measures
+layout and assembly separately from the detector and Tesseract.
 
-1. `ocr.normalize_operand` strips double quotes, so TIA symbols `"Start_PB"` come back as `Start_PB`.
-2. `parse_box_text` returns `?` for an optional trailing slot that is not drawn: IEC `TON(T1,T#5s)`
-   and `CTU(C1,10)` come back as `TON(T1,T#5s,?)` / `CTU(C1,10,?)`. Suggest: stop at the minimum
-   arity when the remaining slots were never seen.
-3. `_attach_loose_rows` merges an unconditional output-only rung (`JSR(U:3);`, `MOV(0,N7:1);`, a
-   centred `END();`) drawn under another rung's outputs into that rung as a connector-less parallel
-   output leg. Real programs have many such rungs. Suggest: check for a wire from the left rail at
-   that row (pixel run), or OCR the rung number left of the rail, before inferring a leg.
-
-Conventions I had to interpret: RSLogix 500 splits only numeric bit addresses (`T4:0/DN` is drawn
-whole, because `join_split_address` only joins digits); JSR rows use `Routine Name` (RSLogix 500
-prints `SBR File Number`, which `parse_box_text` does not know); END is drawn as a coil-like
-`(END)`, centred on its rung in Rockwell styles; RES and JMP are coil-style, LBL contact-style,
-MCR/END have no operands; OSR/OSF are boxes (Logix form, `Storage Bit`/`Output Bit`).
+RSLogix 500 splits only numeric bit addresses, so the renderer keeps `T4:0/DN` together.
+JSR rows use `Routine Name`. The parser does not recognize the RSLogix 500 label
+`SBR File Number`. Rockwell styles center `(END)` on its rung. RES and JMP use coils,
+LBL uses a contact and OSR/OSF use boxes with storage and output bits.
 
 ## Training for production (GPU)
 

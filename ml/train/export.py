@@ -61,19 +61,25 @@ def verify_onnx(path: Path, nc: int, imgsz: int) -> dict:
     opset = max(o.version for o in model.opset_import if o.domain in ("", "ai.onnx"))
     ops = {n.op_type for n in model.graph.node}
     sess = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
-    inp = sess.get_inputs()[0]
+    inputs = sess.get_inputs()
     outs = sess.get_outputs()
+    if len(inputs) != 1 or inputs[0].type != "tensor(float)" or inputs[0].shape != [1, 3, imgsz, imgsz]:
+        raise ExportCheckError(f"expected one static float32 input [1, 3, {imgsz}, {imgsz}]")
+    inp = inputs[0]
+    n_anchors = sum((imgsz // s) ** 2 for s in (8, 16, 32))
+    shape = [1, 4 + nc, n_anchors]
+    if len(outs) != 1 or outs[0].shape != shape or outs[0].type != "tensor(float)":
+        raise ExportCheckError(f"expected one static float32 output {shape}")
     x = np.random.default_rng(0).random((1, 3, imgsz, imgsz), dtype=np.float32)
     y = sess.run(None, {inp.name: x})[0]
-    n_anchors = sum((imgsz // s) ** 2 for s in (8, 16, 32))
+    if list(y.shape) != shape:
+        raise ExportCheckError(f"output {list(y.shape)} != {shape}")
     report = {"opset": opset, "input": [inp.name, list(inp.shape), inp.type], "outputs": [[o.name, list(o.shape)] for o in outs],
               "output_shape": list(y.shape), "has_nms": "NonMaxSuppression" in ops, "nodes": len(model.graph.node),
               "size_bytes": path.stat().st_size, "metadata": {p.key: p.value for p in model.metadata_props}}
     scores = y[0, 4:]
     checks = [
         (12 <= opset <= 17, f"opset {opset} outside 12..17"),
-        (list(inp.shape) == [1, 3, imgsz, imgsz], f"input shape {inp.shape} is not static [1, 3, {imgsz}, {imgsz}]"),
-        (len(outs) == 1 and list(y.shape) == [1, 4 + nc, n_anchors], f"output {list(y.shape)} != [1, {4 + nc}, {n_anchors}]"),
         (not report["has_nms"], "NMS must not be part of the graph"),
         (bool(np.isfinite(y).all()), "non-finite outputs"),
         (scores.min() >= 0.0 and scores.max() <= 1.0, "class scores must already be sigmoid"),
@@ -111,24 +117,27 @@ def main(argv=None) -> int:
         raise SystemExit("checkpoint class names differ from contract/classes.json")
     exported = Path(model.export(format="onnx", imgsz=a.imgsz, opset=a.opset, dynamic=False, simplify=False,
                                  nms=False, half=False, batch=1, device="cpu"))
-    a.out.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(exported, a.out)
-    sanitize_metadata(a.out)
-    report = verify_onnx(a.out, NC, a.imgsz)
+    sanitize_metadata(exported)
+    report = verify_onnx(exported, NC, a.imgsz)
 
     # fidelity: ONNX vs PyTorch on the same random input
     import onnxruntime as ort
     x = np.random.default_rng(1).random((1, 3, a.imgsz, a.imgsz), dtype=np.float32)
-    sess = ort.InferenceSession(str(a.out), providers=["CPUExecutionProvider"])
+    sess = ort.InferenceSession(str(exported), providers=["CPUExecutionProvider"])
     y_onnx = sess.run(None, {sess.get_inputs()[0].name: x})[0]
     net = model.model.eval()
     with torch.no_grad():
         y_pt = net(torch.from_numpy(x))
     y_pt = (y_pt[0] if isinstance(y_pt, (list, tuple)) else y_pt).numpy()
+    if y_onnx.shape != y_pt.shape or not np.isfinite(y_pt).all() or not np.isfinite(y_onnx).all():
+        raise ExportCheckError("ONNX and PyTorch outputs must be finite and have identical shapes")
     report["max_abs_diff_vs_torch"] = float(np.abs(y_onnx - y_pt).max())
     report["max_abs_diff_scores"] = float(np.abs(y_onnx[0, 4:] - y_pt[0, 4:]).max())
     if report["max_abs_diff_scores"] >= 1e-3:
         raise ExportCheckError(f"ONNX scores differ from PyTorch by {report['max_abs_diff_scores']}")
+    a.out.parent.mkdir(parents=True, exist_ok=True)
+    if exported.resolve() != a.out.resolve():
+        shutil.copyfile(exported, a.out)
     (a.out.with_suffix(".export.json")).write_text(json.dumps(report, indent=1))
     print(json.dumps(report, indent=1))
     return 0

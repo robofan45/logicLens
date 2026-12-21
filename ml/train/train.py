@@ -49,11 +49,13 @@ def sha256(path: Path) -> str:
 
 
 def check_weights(path: Path, allow_unpinned: bool) -> None:
-    if path.suffix != ".pt":
+    if path.suffix.lower() in {".yaml", ".yml"}:
         return  # a model yaml: built from scratch, nothing is unpickled
+    if path.suffix.lower() != ".pt":
+        raise SystemExit("model must be a .pt checkpoint or a YAML model definition")
     if not path.is_file():
         raise SystemExit(f"weights not found: {path}")
-    want = PINNED_WEIGHTS.get(path.name)
+    want = PINNED_WEIGHTS.get(path.name.lower())
     got = sha256(path)
     if want and got != want:
         raise SystemExit(f"{path.name}: SHA-256 {got} does not match the pinned {want}; refusing to unpickle it")

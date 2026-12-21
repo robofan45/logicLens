@@ -15,8 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-import shutil
+import re
 import statistics
 import sys
 import time
@@ -32,9 +31,30 @@ from .dataset import (SPLITS, Sample, class_histogram, dataset_yaml, encode_imag
                       meta_json, yolo_lines)
 from .preview import contact_sheet, crop_sheet  # noqa: E402
 
-_MANAGED = ("images", "labels", "meta")
+_MANAGED = {"images": (".jpg", ".png"), "labels": (".txt",), "meta": (".json",)}
 _MANAGED_FILES = ("dataset.yaml", "report.json", "preview_train.png", "preview_val.png", "preview_test.png",
                   "preview_crops_train.png", "preview_crops_val.png", "preview_crops_test.png")
+
+
+def _generated_files(out: Path) -> list[Path]:
+    marker = out / "dataset.yaml"
+    if not marker.is_file() or marker.is_symlink():
+        raise SystemExit(f"{out} is not a LogicLens dataset; use an empty output directory")
+    with marker.open("rb") as handle:
+        if not handle.readline(128).startswith(b"# LogicLens synthetic ladder-logic dataset v2"):
+            raise SystemExit(f"{out} is not a LogicLens dataset; use an empty output directory")
+
+    files = [out / name for name in _MANAGED_FILES if (out / name).is_file() or (out / name).is_symlink()]
+    for name, extensions in _MANAGED.items():
+        for split in SPLITS:
+            folder = out / name / split
+            if folder.resolve() != folder:
+                raise SystemExit(f"refusing to overwrite a linked dataset directory: {folder}")
+            if folder.exists():
+                for path in folder.iterdir():
+                    if path.suffix in extensions and re.fullmatch(rf"{split}_[0-9]{{6,}}", path.stem):
+                        files.append(path)
+    return files
 
 
 def _prepare_out(out: Path, overwrite: bool) -> None:
@@ -43,18 +63,12 @@ def _prepare_out(out: Path, overwrite: bool) -> None:
         raise SystemExit(f"refusing to write a dataset into {out}")
     if out.exists() and not out.is_dir():
         raise SystemExit(f"{out} exists and is not a directory")
-    existing = [p for p in out.iterdir()] if out.exists() else []
+    existing = {p.name.lower() for p in out.iterdir()} if out.exists() else set()
     if existing and not overwrite:
         raise SystemExit(f"{out} is not empty; pass --overwrite to replace a previous dataset there")
-    if overwrite:  # only ever delete what this tool creates
-        for name in _MANAGED:
-            p = out / name
-            if p.is_dir() and not p.is_symlink():
-                shutil.rmtree(p)
-        for name in _MANAGED_FILES:
-            p = out / name
-            if p.is_file():
-                p.unlink()
+    if overwrite and existing.intersection(set(_MANAGED) | set(_MANAGED_FILES)):
+        for path in _generated_files(out):
+            path.unlink()
     for name in _MANAGED:
         for split in SPLITS:
             (out / name / split).mkdir(parents=True, exist_ok=True)

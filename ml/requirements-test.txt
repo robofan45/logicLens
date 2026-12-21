@@ -1,0 +1,5 @@
+# CPU tests, the bundled ONNX model, and synthetic data generation.
+-r ../backend/requirements-dev.txt
+opencv-python-headless==5.0.0.93
+PyYAML==6.0.3
+psutil==7.2.2

@@ -96,9 +96,31 @@ def test_refuses_a_non_empty_folder_without_overwrite(tmp_path):
 def test_overwrite_only_touches_generated_files(tmp_path):
     _run(tmp_path)
     (tmp_path / "notes.md").write_text("mine")
+    memo = tmp_path / "labels" / "train" / "notes.txt"
+    memo.write_text("handwritten")
     _run(tmp_path, "--overwrite")
     assert (tmp_path / "notes.md").read_text() == "mine"
+    assert memo.read_text() == "handwritten"
     assert len(list((tmp_path / "images" / "train").iterdir())) == COUNTS["train"]
+
+
+def test_overwrite_rejects_unrelated_data(tmp_path: Path) -> None:
+    original = tmp_path / "images" / "train" / "train_000000.jpg"
+    original.parent.mkdir(parents=True)
+    original.write_bytes(b"keep")
+    result = _run(tmp_path, "--overwrite", check=False)
+    assert result.returncode != 0 and "not a LogicLens dataset" in result.stderr
+    assert original.read_bytes() == b"keep"
+
+
+def test_report_supports_empty_splits(tmp_path: Path) -> None:
+    from generator.generate import generate
+    from tools.dataset_report import render
+
+    report = generate(tmp_path, {"train": 1}, seed=5, imgsz_hint=736, preview=0)
+    summary = render(report)
+    assert "| images | 1 | 0 | 0 |" in summary
+    assert "| n/a | n/a |" in summary
 
 
 def test_rejects_bad_arguments(tmp_path):

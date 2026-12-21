@@ -15,12 +15,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
-import resource
 import statistics
 import sys
-import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -33,28 +33,35 @@ sys.path.insert(0, str(ML_DIR / "train"))
 
 def rss_mb() -> float:
     """Peak RSS of this process (MB)."""
-    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
+    if sys.platform == "win32":
+        import psutil
+        return psutil.Process().memory_info().peak_wset / 2**20
+    import resource
+    scale = 2**20 if sys.platform == "darwin" else 1024
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / scale
 
 
 def current_rss_mb() -> float:
-    """Current RSS (MB); falls back to the peak where /proc is unavailable."""
-    try:
-        import os
-        with open("/proc/self/statm") as f:
-            return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 2 ** 20
-    except (OSError, ValueError, IndexError):
-        return rss_mb()
+    import psutil
+    return psutil.Process().memory_info().rss / 2**20
+
+
+def _test_images(directory: Path) -> list[Path]:
+    paths = sorted(p for p in directory.iterdir() if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"})
+    if not paths:
+        raise ValueError(f"no test images found in {directory}")
+    return paths
 
 
 def leak_check(model: Path, test_dir: Path, n: int = 600) -> dict:
     """Current RSS sampled every 100 inferences on ordinary images: should stay flat."""
     from onnx_infer import OnnxDetector
     det = OnnxDetector(model, threads=1)
-    images = [Image.open(p).convert("RGB") for p in sorted(test_dir.iterdir())[:20]]
+    images = [Image.open(p).convert("RGB") for p in _test_images(test_dir)[:20]]
     samples = []
     for i in range(n):
         det(images[i % len(images)])
-        if i % 100 == 99:
+        if i % 100 == 99 or i == n - 1:
             samples.append(round(current_rss_mb(), 1))
     return {"inferences": n, "rss_mb_every_100": samples,
             "drift_after_warmup_mb": round(samples[-1] - samples[min(1, len(samples) - 1)], 1)}
@@ -85,8 +92,8 @@ def generator_fuzz(n_plans: int, n_renders: int) -> dict:
         times.append(time.time() - t)
     times.sort()
     return {"plans": n_plans, "plan_seconds": round(plan_s, 1), "rungs": rungs, "renders": n_renders,
-            "render_p50_s": round(times[len(times) // 2], 3) if times else None,
-            "render_p95_s": round(times[int(len(times) * 0.95) - 1], 3) if times else None,
+            "render_p50_s": round(statistics.median(times), 3) if times else None,
+            "render_p95_s": round(times[math.ceil(len(times) * 0.95) - 1], 3) if times else None,
             "errors": errors[:20], "n_errors": len(errors), "peak_rss_mb": round(rss_mb(), 1)}
 
 
@@ -106,7 +113,7 @@ def inference_load(model: Path, test_dir: Path, n: int) -> dict:
     from onnx_infer import OnnxDetector
     det = OnnxDetector(model, threads=1)
     rng = random.Random(0)  # nosec B311 - picks stress inputs, not security
-    images = sorted(test_dir.iterdir())
+    images = _test_images(test_dir)
     lat, bad, crashes = [], [], []
     rss0 = current_rss_mb()
     inputs = list(hostile_inputs(rng, images))
@@ -136,40 +143,37 @@ def inference_load(model: Path, test_dir: Path, n: int) -> dict:
                 bad.append((name, c, p_, b))
     lat.sort()
     return {"inferences": n, "crashes": crashes, "bad_boxes": bad[:10], "n_bad_boxes": len(bad),
-            "p50_ms": round(lat[len(lat) // 2], 1), "p95_ms": round(lat[int(len(lat) * 0.95) - 1], 1),
-            "max_ms": round(lat[-1], 1), "current_rss_change_mb": round(current_rss_mb() - rss0, 1),
+            "p50_ms": round(statistics.median(lat), 1) if lat else None,
+            "p95_ms": round(lat[math.ceil(len(lat) * 0.95) - 1], 1) if lat else None,
+            "max_ms": round(lat[-1], 1) if lat else None, "current_rss_change_mb": round(current_rss_mb() - rss0, 1),
             "peak_rss_mb": round(rss_mb(), 1)}
 
 
 def concurrency(model: Path, test_dir: Path, threads_max: int, per_step_s: float) -> dict:
     from onnx_infer import OnnxDetector
     det = OnnxDetector(model, threads=1)  # one session per worker process, shared by its threads
-    images = [Image.open(p).convert("RGB") for p in sorted(test_dir.iterdir())[:24]]
+    images = [Image.open(p).convert("RGB") for p in _test_images(test_dir)[:24]]
     steps = []
     users = 1
     while users <= threads_max:
-        lat, stop = [], time.time() + per_step_s
-        lock = threading.Lock()
+        t0 = time.perf_counter()
+        stop = t0 + per_step_s
 
-        def user(k):
+        def user(k: int) -> list[float]:
+            times = []
             i = k
-            while time.time() < stop:
+            while not times or time.perf_counter() < stop:
                 t = time.perf_counter()
                 det(images[i % len(images)])
-                with lock:
-                    lat.append((time.perf_counter() - t) * 1000)
+                times.append((time.perf_counter() - t) * 1000)
                 i += users
+            return times
 
-        ts = [threading.Thread(target=user, args=(k,)) for k in range(users)]
-        t0 = time.time()
-        for t in ts:
-            t.start()
-        for t in ts:
-            t.join()
-        elapsed = time.time() - t0
-        lat.sort()
+        with ThreadPoolExecutor(max_workers=users) as pool:
+            lat = sorted(t for times in pool.map(user, range(users)) for t in times)
+        elapsed = time.perf_counter() - t0
         steps.append({"users": users, "requests": len(lat), "throughput_rps": round(len(lat) / elapsed, 2),
-                      "p50_ms": round(lat[len(lat) // 2], 1), "p95_ms": round(lat[max(0, int(len(lat) * 0.95) - 1)], 1)})
+                      "p50_ms": round(statistics.median(lat), 1), "p95_ms": round(lat[math.ceil(len(lat) * 0.95) - 1], 1)})
         users *= 2
     best = max(s["throughput_rps"] for s in steps)
     knee = next((s["users"] for s in steps if s["throughput_rps"] >= 0.9 * best), steps[-1]["users"])
@@ -187,6 +191,10 @@ def main(argv=None) -> int:
     ap.add_argument("--step-seconds", type=float, default=20.0)
     ap.add_argument("--out", type=Path, default=ML_DIR / "reports" / "stress.json")
     a = ap.parse_args(argv)
+    if a.threads_max < 1 or a.inferences < 1 or a.step_seconds <= 0 or not math.isfinite(a.step_seconds):
+        ap.error("--threads-max, --inferences and --step-seconds must be positive and finite")
+    if a.model.is_file() and not a.test_dir.is_dir():
+        ap.error(f"missing test images directory: {a.test_dir}")
     report = {"generator": generator_fuzz(a.plans, a.renders)}
     print(json.dumps(report["generator"], indent=1), flush=True)
     if a.model.is_file():
@@ -198,7 +206,8 @@ def main(argv=None) -> int:
         print(json.dumps(report["concurrency"], indent=1), flush=True)
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(report, indent=1))
-    return 0
+    inference = report.get("inference", {})
+    return int(bool(report["generator"]["n_errors"] or inference.get("crashes") or inference.get("n_bad_boxes")))
 
 
 if __name__ == "__main__":

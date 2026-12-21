@@ -54,6 +54,8 @@ def test_yolo_writer_refuses_wire_classes():
 
 def test_symbol_labels_match_the_ground_truth_program(clean_samples):
     for s in clean_samples:
+        for font in s.meta["style_params"]["fonts"]:
+            assert font is None or ("/" not in font and "\\" not in font)
         res = llt.parse_program(s.meta["llt"])
         assert res.ok, res.errors
         gt = [ins for r in res.rungs for ins in llt.iter_instructions(r.body)]
