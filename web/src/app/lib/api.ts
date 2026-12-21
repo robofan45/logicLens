@@ -21,12 +21,13 @@ export const apiKey = {
       return "";
     }
   },
-  set(value: string): void {
+  set(value: string): boolean {
     try {
       if (value) sessionStorage.setItem(KEY_STORAGE, value.trim());
       else sessionStorage.removeItem(KEY_STORAGE);
+      return true;
     } catch {
-      /* storage blocked: the key just isn't remembered */
+      return false;
     }
   },
 };
@@ -270,6 +271,7 @@ interface RequestOptions {
 }
 
 async function request(path: string, opts: RequestOptions = {}): Promise<unknown> {
+  if (opts.signal?.aborted) throw new ApiError("E_ABORTED", "Cancelled.", 0);
   const ctrl = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -287,6 +289,7 @@ async function request(path: string, opts: RequestOptions = {}): Promise<unknown
     body = JSON.stringify(opts.json);
   }
   let res: Response;
+  let text: string;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       method: opts.method ?? (body ? "POST" : "GET"),
@@ -296,6 +299,7 @@ async function request(path: string, opts: RequestOptions = {}): Promise<unknown
       credentials: "omit",
       cache: "no-store",
     });
+    text = await res.text();
   } catch (e) {
     if (timedOut) throw new ApiError("E_CLIENT_TIMEOUT", FRIENDLY.E_CLIENT_TIMEOUT, 0);
     if (opts.signal?.aborted) throw new ApiError("E_ABORTED", "Cancelled.", 0);
@@ -305,7 +309,6 @@ async function request(path: string, opts: RequestOptions = {}): Promise<unknown
     opts.signal?.removeEventListener("abort", onAbort);
   }
   let data: unknown = null;
-  const text = await res.text().catch(() => "");
   if (text) {
     try {
       data = JSON.parse(text);
@@ -329,8 +332,16 @@ async function request(path: string, opts: RequestOptions = {}): Promise<unknown
 
 const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
-    const id = setTimeout(resolve, ms);
-    signal?.addEventListener("abort", () => { clearTimeout(id); reject(new ApiError("E_ABORTED", "Cancelled.", 0)); }, { once: true });
+    const cancel = () => {
+      clearTimeout(id);
+      reject(new ApiError("E_ABORTED", "Cancelled.", 0));
+    };
+    const id = setTimeout(() => {
+      signal?.removeEventListener("abort", cancel);
+      resolve();
+    }, ms);
+    if (signal?.aborted) cancel();
+    else signal?.addEventListener("abort", cancel, { once: true });
   });
 
 /**
@@ -339,6 +350,7 @@ const sleep = (ms: number, signal?: AbortSignal) =>
  */
 export async function withBackoff<T>(fn: () => Promise<T>, signal?: AbortSignal, maxRetries = 2, maxWaitS = 10): Promise<T> {
   for (let attempt = 0; ; attempt++) {
+    if (signal?.aborted) throw new ApiError("E_ABORTED", "Cancelled.", 0);
     try {
       return await fn();
     } catch (e) {
@@ -353,11 +365,18 @@ export async function withBackoff<T>(fn: () => Promise<T>, signal?: AbortSignal,
 export const api = {
   health: (signal?: AbortSignal) => request("/health", { timeoutMs: 5_000, signal }) as Promise<Health>,
 
-  meta: (signal?: AbortSignal) => request("/api/meta", { timeoutMs: 8_000, signal }) as Promise<Meta>,
+  meta: async (signal?: AbortSignal): Promise<Meta> => {
+    const data = await request("/api/meta", { timeoutMs: 8_000, signal });
+    if (!isObj(data) || !isObj(data.engines) || !(data.engines.active === null || isStr(data.engines.active, 64))
+      || !isObj(data.llm) || typeof data.llm.enabled !== "boolean"
+      || !isObj(data.limits) || !isNum(data.limits.upload_mb) || data.limits.upload_mb <= 0) bad("server capabilities");
+    return data as unknown as Meta;
+  },
 
   parseImage: async (file: Blob, platform?: PlatformId, signal?: AbortSignal): Promise<ProgramResponse> => {
     const form = new FormData();
-    form.append("file", file, (file as File).name || "diagram.png");
+    const extension = file.type === "image/webp" ? "webp" : file.type === "image/jpeg" ? "jpg" : "png";
+    form.append("file", file, `diagram.${extension}`);
     if (platform && platform !== "unknown") form.append("platform", platform);
     return validateProgram(await withBackoff(() => request("/api/analyze/parse", { body: form, timeoutMs: 120_000, signal }), signal));
   },

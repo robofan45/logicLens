@@ -90,14 +90,15 @@ export function getHistoryEntry(id: string): HistoryEntry | undefined {
   return loadHistory().find((e) => e.id === id);
 }
 
-export function deleteHistoryEntry(id: string): void {
-  persist(loadHistory().filter((e) => e.id !== id));
+export function deleteHistoryEntry(id: string): boolean {
+  return persist(loadHistory().filter((e) => e.id !== id));
 }
 
-export function clearHistory(): void {
+export function clearHistory(): boolean {
   try {
     localStorage.removeItem(KEY);
+    return true;
   } catch {
-    /* nothing to clear */
+    return false;
   }
 }

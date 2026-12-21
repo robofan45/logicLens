@@ -12,8 +12,9 @@ export function History() {
   const [entries, setEntries] = useState<HistoryEntry[]>(() => loadHistory());
   const [confirmClear, setConfirmClear] = useState(false);
 
+  const [failed, setFailed] = useState(false);
   const remove = (id: string) => {
-    deleteHistoryEntry(id);
+    setFailed(!deleteHistoryEntry(id));
     setEntries(loadHistory());
   };
 
@@ -27,7 +28,7 @@ export function History() {
           </p>
         </div>
         {entries.length > 0 && (
-          <div className="flex gap-2">
+          <div className="flex gap-2 flex-wrap">
             <button
               type="button"
               onClick={() => downloadText("logiclens-history.json", JSON.stringify(entries, null, 2), "application/json")}
@@ -39,7 +40,7 @@ export function History() {
             {confirmClear ? (
               <span className="flex items-center gap-2" style={{ fontSize: "0.78rem" }}>
                 <span className="text-slate-400">Delete all?</span>
-                <button type="button" onClick={() => { clearHistory(); setEntries([]); setConfirmClear(false); }} className="px-3 py-2 rounded-lg bg-red-500 text-white">Delete</button>
+                <button type="button" onClick={() => { setFailed(!clearHistory()); setEntries(loadHistory()); setConfirmClear(false); }} className="px-3 py-2 rounded-lg bg-red-500 text-white">Delete</button>
                 <button type="button" onClick={() => setConfirmClear(false)} className="px-3 py-2 rounded-lg bg-slate-800 text-slate-300">Cancel</button>
               </span>
             ) : (
@@ -51,6 +52,7 @@ export function History() {
         )}
       </header>
 
+      {failed && <p role="alert" className="text-red-300">Could not delete history. Check browser storage permissions and try again.</p>}
       {entries.length === 0 ? (
         <div className="py-20 text-center rounded-xl bg-slate-900 border border-dashed border-slate-700">
           <Clock size={28} className="mx-auto text-slate-600" aria-hidden />
@@ -61,7 +63,7 @@ export function History() {
         <ul className="space-y-2.5">
           {entries.map((e) => (
             <li key={e.id} className="p-4 rounded-xl bg-slate-900 border border-slate-700/80 flex items-start gap-4 flex-wrap">
-              <div className="flex-1 min-w-[14rem]">
+              <div className="flex-1 min-w-[min(100%,14rem)] [overflow-wrap:anywhere]">
                 <Link to={`/analyzer?h=${encodeURIComponent(e.id)}`} className="text-slate-100 hover:text-cyan-300" style={{ fontSize: "0.92rem", fontWeight: 600 }}>
                   {e.name}
                 </Link>

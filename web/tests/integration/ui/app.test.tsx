@@ -37,6 +37,52 @@ async function analysed() {
 }
 
 describe("analyzer", () => {
+  it("starts personal analyses empty and hides stale work after edits", async () => {
+    offline();
+    const view = renderAt("/analyzer");
+    expect(editor().value).toBe("");
+    expect(screen.getByRole("button", { name: "Analyse" }).hasAttribute("disabled")).toBe(true);
+    await act(() => view.router.navigate("/analyzer?sample=faulty-demo"));
+    await analysed();
+    expect(editor().value).toContain("MOTOR_OUT");
+    await userEvent.click(screen.getByRole("button", { name: "View findings" }));
+    expect(screen.getByRole("tab", { name: /Findings/ }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.change(editor(), { target: { value: "XIC(A)OTE(B);" } });
+    expect(screen.queryByRole("tablist", { name: "Results" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Report/ })).toBeNull();
+    await act(() => view.router.navigate("/analyzer?sample=conveyor"));
+    await analysed();
+    expect(editor().value).toContain("Start_Delay");
+  });
+
+  it("prevents partial parses from dropping lines in corrections and exports", async () => {
+    offline();
+    renderAt("/analyzer");
+    const program = "XIC(A)OTE(B);\nBAD(X);\nXIC(C)OTE(B);";
+    fireEvent.change(editor(), { target: { value: program } });
+    await userEvent.click(screen.getByRole("button", { name: "Analyse" }));
+    const tabs = await analysed();
+    expect(screen.getByRole("alert").textContent).toMatch(/left out/);
+    for (const name of ["Corrections", "Structured Text", "Simulator", "AI explain"]) {
+      expect(within(tabs).getByRole("tab", { name }).hasAttribute("disabled")).toBe(true);
+    }
+    expect(editor().value).toBe(program);
+    expect(screen.queryByRole("button", { name: /JSON/ })).toBeNull();
+  });
+
+  it("keeps prototype-named field inputs released until actuated", async () => {
+    offline();
+    renderAt("/analyzer");
+    fireEvent.change(editor(), { target: { value: "XIC(constructor)OTE(Lamp);" } });
+    await userEvent.click(screen.getByRole("button", { name: "Analyse" }));
+    const tabs = await analysed();
+    await userEvent.click(within(tabs).getByRole("tab", { name: /Simulator/ }));
+    const input = screen.getByRole("button", { name: /^constructor/ });
+    expect(input.getAttribute("aria-pressed")).toBe("false");
+    await userEvent.click(input);
+    expect(input.getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("runs the faulty demo end to end and shows real findings", async () => {
     offline();
     renderAt("/analyzer?sample=faulty-demo");
@@ -79,14 +125,23 @@ describe("analyzer", () => {
     expect(screen.getAllByText(/<img src=x onerror=alert\(1\)>/).length).toBeGreaterThan(0);
   });
 
-  it("applies suggested corrections and re-analyses", async () => {
+  it("requires explicit selection, rejects conflicting changes and re-analyses the chosen correction", async () => {
     offline();
     renderAt("/analyzer");
     fireEvent.change(editor(), { target: { value: "XIC(Start_PB)XIO(Stop_PB)OTE(Motor);\nXIC(Remote)OTE(Motor);" } });
     await userEvent.click(screen.getByRole("button", { name: "Analyse" }));
     const tabs = await analysed();
     await userEvent.click(within(tabs).getByRole("tab", { name: /Corrections/ }));
-    await userEvent.click(await screen.findByRole("button", { name: /Load corrected program into the editor/ }));
+    const apply = await screen.findByRole("button", { name: /Load corrected program into the editor/ });
+    expect(apply.hasAttribute("disabled")).toBe(true);
+    await userEvent.click(screen.getByRole("checkbox", { name: /DUPLICATE_OUTPUT/ }));
+    const swap = screen.getByRole("checkbox", { name: /STOP_EXAMINED_WITH_XIO/ });
+    await userEvent.click(swap);
+    expect(screen.getByText(/corrections overlap/)).toBeTruthy();
+    expect(apply.hasAttribute("disabled")).toBe(true);
+    await userEvent.click(swap);
+    expect(apply.hasAttribute("disabled")).toBe(false);
+    await userEvent.click(apply);
     await waitFor(() => expect((editor()).value).toMatch(/\[/));
     await userEvent.click(within(await analysed()).getByRole("tab", { name: /Findings/ }));
     expect(screen.queryByText(/is driven by 2 coils/)).toBeNull();
@@ -161,6 +216,21 @@ describe("image recognition", () => {
     expect(await screen.findByText(/PROGRAM Image_plc_png/)).toBeTruthy();
   });
 
+  it("cannot analyse the old program or re-upload a previous image after an invalid selection", async () => {
+    mockFetch({ "/health": { body: HEALTH }, "/api/meta": { body: META } });
+    renderAt("/analyzer?sample=motor");
+    await analysed();
+    await userEvent.click(screen.getByRole("tab", { name: "Image" }));
+    expect(screen.queryByRole("button", { name: "Analyse" })).toBeNull();
+    expect(screen.queryByRole("tablist", { name: "Results" })).toBeNull();
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await userEvent.upload(input, file());
+    expect(await screen.findByRole("button", { name: /Recognise ladder logic/ })).toBeTruthy();
+    fireEvent.change(input, { target: { files: [new File(["bad"], "x.txt", { type: "text/plain" })] } });
+    expect(screen.queryByRole("button", { name: /Recognise ladder logic/ })).toBeNull();
+    expect(screen.getByRole("alert").textContent).toMatch(/PNG/);
+  });
+
   it("warns loudly when the server runs the stub engine", async () => {
     mockFetch({
       "/health": { body: HEALTH },
@@ -212,12 +282,26 @@ describe("history and navigation", () => {
     await analysed();
     await act(() => view.router.navigate("/history"));
     const link = await screen.findByRole("link", { name: /Conveyor with start warning/ });
+    const before = loadHistory();
     await userEvent.click(link);
     await analysed();
+    expect(loadHistory()).toEqual(before);
     expect((editor()).value).toContain("Start_Delay");
     await act(() => view.router.navigate("/history"));
     await userEvent.click(await screen.findByRole("button", { name: /Delete Conveyor/ }));
     expect(await screen.findByText(/No analyses yet/)).toBeTruthy();
+  });
+
+  it("does not pretend a failed history deletion succeeded", async () => {
+    offline();
+    const view = renderAt("/analyzer?sample=motor");
+    await analysed();
+    await act(() => view.router.navigate("/history"));
+    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => { throw new Error("Storage disabled"); });
+    await userEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(screen.getByRole("alert").textContent).toMatch(/Could not delete history/);
+    expect(screen.getByRole("link", { name: /Motor starter/ })).toBeTruthy();
   });
 
   it("shows an empty history when storage is corrupted", async () => {

@@ -43,8 +43,9 @@ export function ProgramEditor({ value, onChange, errors, onSubmit, onLoadSample,
         <select
           aria-label="Load an example program"
           value=""
+          disabled={disabled}
           onChange={(e) => e.target.value && onLoadSample(e.target.value)}
-          className="px-2 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300 focus:outline-none focus:border-cyan-500"
+          className="max-w-full px-2 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300 focus:outline-none focus:border-cyan-500"
           style={{ fontSize: "0.75rem" }}
         >
           <option value="">Load an example…</option>
@@ -60,7 +61,7 @@ export function ProgramEditor({ value, onChange, errors, onSubmit, onLoadSample,
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
-          if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+          if (!disabled && value.trim() && (e.ctrlKey || e.metaKey) && e.key === "Enter") {
             e.preventDefault();
             onSubmit();
           }
@@ -70,8 +71,8 @@ export function ProgramEditor({ value, onChange, errors, onSubmit, onLoadSample,
         autoCorrect="off"
         aria-describedby="llt-help llt-errors"
         aria-invalid={errors.length > 0 || tooLong}
-        placeholder={"// one rung per line, Rockwell neutral text or IEC aliases\nXIC(Start_PB)[XIC(Motor),]XIO(Stop_PB)OTE(Motor);"}
-        className="w-full h-56 px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500 resize-y"
+        placeholder={"// one rung per line, Rockwell neutral text or IEC aliases\nXIC(Ready)OTE(Lamp);"}
+        className="w-full h-52 lg:h-72 px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500 resize-y"
         style={{ fontFamily: "'Fira Code', ui-monospace, monospace", fontSize: "0.78rem", lineHeight: 1.55, tabSize: 2 }}
       />
       <p id="llt-help" className="text-slate-500" style={{ fontSize: "0.72rem" }}>

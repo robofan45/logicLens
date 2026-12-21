@@ -1,6 +1,6 @@
 // Small shared UI pieces: severity badge, panel card, accessible tabs.
 
-import { useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Severity } from "../../engine";
 
 export const SEVERITY_STYLE: Record<Severity, string> = {
@@ -74,6 +74,11 @@ export function Tabs<T extends string>({ tabs, active, onChange, label, idPrefix
             disabled={t.disabled}
             onClick={() => onChange(t.id)}
             onKeyDown={(e) => {
+              if (e.key === "Home" || e.key === "End") {
+                e.preventDefault();
+                const next = e.key === "Home" ? enabled[0] : enabled[enabled.length - 1];
+                if (next) { onChange(next.id); refs.current[tabs.indexOf(next)]?.focus(); }
+              }
               if (e.key === "ArrowRight") { e.preventDefault(); move(1); }
               if (e.key === "ArrowLeft") { e.preventDefault(); move(-1); }
             }}
@@ -95,7 +100,7 @@ export function Tabs<T extends string>({ tabs, active, onChange, label, idPrefix
 }
 
 export function TabPanel({ id, idPrefix, active, children }: { id: string; idPrefix: string; active: boolean; children: ReactNode }) {
-  if (!active) return null;
+  if (!active) return <div hidden role="tabpanel" id={`${idPrefix}-panel-${id}`} aria-labelledby={`${idPrefix}-tab-${id}`} />;
   return (
     <div role="tabpanel" id={`${idPrefix}-panel-${id}`} aria-labelledby={`${idPrefix}-tab-${id}`} tabIndex={0} className="focus:outline-none">
       {children}
@@ -104,14 +109,31 @@ export function TabPanel({ id, idPrefix, active, children }: { id: string; idPre
 }
 
 export function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
+  const [status, setStatus] = useState("");
+  useEffect(() => {
+    if (!status) return;
+    const timer = setTimeout(() => setStatus(""), 3500);
+    return () => clearTimeout(timer);
+  }, [status]);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus("Copied");
+    } catch {
+      setStatus("Copy unavailable. Select the code and copy manually.");
+    }
+  };
+
   return (
     <button
       type="button"
-      onClick={() => void navigator.clipboard?.writeText(text).catch(() => undefined)}
+      onClick={copy}
+      aria-live="polite"
       className="px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300 hover:bg-slate-700"
       style={{ fontSize: "0.75rem" }}
     >
-      {label}
+      {status || label}
     </button>
   );
 }

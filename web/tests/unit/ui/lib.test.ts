@@ -60,6 +60,37 @@ describe("api client", () => {
     vi.useRealTimers();
   });
 
+  it("times out while the response body is still pending", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(async (_: unknown, init?: RequestInit) => ({
+      ok: true,
+      text: () => new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      }),
+    })));
+    const result = api.health().catch((err) => err);
+    await vi.advanceTimersByTimeAsync(5001);
+    expect(await result).toMatchObject({ code: "E_CLIENT_TIMEOUT" });
+    vi.useRealTimers();
+  });
+
+  it("does not upload an image after cancellation or expose the source filename", async () => {
+    const { calls } = mockFetch({ "/api/analyze/parse": { body: { engine: { name: "yolo" }, rungs: [] } } });
+    const file = new File(["image"], "Factory-A.jpg", { type: "image/jpeg" });
+    const ctrl = new AbortController();
+    ctrl.abort();
+    await expect(api.parseImage(file, undefined, ctrl.signal)).rejects.toMatchObject({ code: "E_ABORTED" });
+    expect(calls).toHaveLength(0);
+    await api.parseImage(file);
+    const form = calls[0].init?.body as FormData;
+    expect((form.get("file") as File).name).toBe("diagram.jpg");
+  });
+
+  it("rejects malformed server capabilities before rendering them", async () => {
+    mockFetch({ "/api/meta": { body: { engines: {}, llm: null } } });
+    await expect(api.meta()).rejects.toMatchObject({ code: "E_BAD_RESPONSE" });
+  });
+
   it("sends the API key from sessionStorage and never sends cookies", async () => {
     apiKey.set("k".repeat(20));
     const { calls } = mockFetch({ "/health": { body: { status: "ok", version: "2", auth: "api_key" } } });

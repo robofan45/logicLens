@@ -1,7 +1,7 @@
 // Optional Claude layer through the backend: plain-language explanation and follow-up chat.
 // Everything here is AI-generated and advisory; all text is rendered as plain text.
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Bot, Loader2, Send, Sparkles } from "lucide-react";
 import type { Finding } from "../../engine";
 import { api, friendlyMessage, type ChatTurn, type ExplainResponse } from "../lib/api";
@@ -26,6 +26,8 @@ export function AiPanel({ programText, platform, context, findings }: Props) {
   const [history, setHistory] = useState<ChatTurn[]>([]);
   const [question, setQuestion] = useState("");
   const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   const run = async (depth: "standard" | "deep") => {
     abortRef.current?.abort();
@@ -58,14 +60,16 @@ export function AiPanel({ programText, platform, context, findings }: Props) {
   const ask = async () => {
     const q = question.trim();
     if (!q || busy) return;
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
     setBusy("chat");
     setError(null);
     try {
-      const res = await api.chat({ program_text: programText, question: q.slice(0, 4000), history: history.slice(-20) });
+      const res = await api.chat({ program_text: programText, question: q.slice(0, 4000), history: history.slice(-20) }, ctrl.signal);
       setHistory((h) => [...h, { role: "user" as const, content: q }, { role: "assistant" as const, content: res.answer }].slice(-20));
       setQuestion("");
     } catch (e) {
-      setError(friendlyMessage(e));
+      if (!ctrl.signal.aborted) setError(friendlyMessage(e));
     } finally {
       setBusy(null);
     }
@@ -81,6 +85,8 @@ export function AiPanel({ programText, platform, context, findings }: Props) {
             ? "This standalone copy has no server."
             : backend.status === "offline"
             ? "The LogicLens server is not reachable."
+            : backend.health?.auth === "api_key" && !backend.meta
+            ? "Enter the server API key under Analysis settings."
             : "The server needs an Anthropic API key (ANTHROPIC_API_KEY) for this tab."}{" "}
           Every other tab works without it: the checks, Structured Text and simulator run in your browser.
         </p>
@@ -162,7 +168,7 @@ export function AiPanel({ programText, platform, context, findings }: Props) {
             maxLength={4000}
             placeholder="e.g. What happens if OL_Relay is stuck high?"
             aria-label="Question about the program"
-            className="flex-1 px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-violet-500"
+            className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-violet-500"
             style={{ fontSize: "0.78rem" }}
           />
           <button type="submit" disabled={!question.trim() || !!busy} aria-label="Send question" className="px-3 py-2 rounded-lg bg-violet-500 disabled:opacity-40 text-white">

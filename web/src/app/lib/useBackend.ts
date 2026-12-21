@@ -41,6 +41,8 @@ export function refreshBackend(): Promise<void> {
       } catch {
         meta = null; // e.g. API key required: health is open, meta is not
       }
+      if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = null;
       retries = 0;
       set({ status: "online", health, meta, checkedAt: Date.now() });
     } catch {

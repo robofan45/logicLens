@@ -30,11 +30,11 @@ export function BoundingBoxCanvas({ imageSrc, boxes, maxHeight = 420 }: Props) {
     setFailed(false);
     const img = new Image();
     img.onerror = () => !cancelled && setFailed(true);
-    img.onload = () => {
-      if (cancelled) return;
+    const draw = () => {
+      if (cancelled || !img.naturalWidth || !wrap.clientWidth) return;
       const scale = Math.min(wrap.clientWidth / img.naturalWidth, maxHeight / img.naturalHeight, 1.5);
-      canvas.width = Math.round(img.naturalWidth * scale);
-      canvas.height = Math.round(img.naturalHeight * scale);
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       ctx.font = "10px 'Fira Code', monospace";
       for (const b of boxes) {
@@ -53,19 +53,22 @@ export function BoundingBoxCanvas({ imageSrc, boxes, maxHeight = 420 }: Props) {
         }
       }
     };
+    img.onload = draw;
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(draw) : null;
+    observer?.observe(wrap);
     img.src = imageSrc;
     return () => {
       cancelled = true;
+      observer?.disconnect();
     };
   }, [imageSrc, boxes, maxHeight]);
 
   return (
     <div ref={wrapRef} className="w-full rounded-xl overflow-hidden border border-slate-700 bg-slate-950">
-      {failed ? (
+      {failed && (
         <p className="p-6 text-center text-slate-500" style={{ fontSize: "0.8rem" }}>The image could not be displayed.</p>
-      ) : (
-        <canvas ref={canvasRef} role="img" aria-label={`Uploaded diagram with ${boxes.length} recognised elements`} className="block mx-auto max-w-full" />
       )}
+        <canvas ref={canvasRef} role="img" aria-label={`Uploaded diagram with ${boxes.length} recognised elements`} className={failed ? "hidden" : "block mx-auto max-w-full"} />
     </div>
   );
 }

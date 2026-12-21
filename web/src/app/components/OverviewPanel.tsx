@@ -1,4 +1,4 @@
-import { CheckCircle2, CircleDashed, ShieldAlert, XCircle } from "lucide-react";
+import { ArrowRight, CheckCircle2, CircleDashed, ShieldAlert, XCircle } from "lucide-react";
 import type { Analysis, ChecklistKey } from "../../engine";
 import { SEVERITY_ORDER, SEVERITY_STYLE } from "./bits";
 
@@ -31,7 +31,7 @@ const CHECK_LABEL: Record<ChecklistKey, string> = {
   UNUSED_TAG: "Unused tags",
 };
 
-export function OverviewPanel({ analysis }: { analysis: Analysis }) {
+export function OverviewPanel({ analysis, onFindings }: { analysis: Analysis; onFindings: () => void }) {
   const { faults, stats } = analysis;
   const stat = (label: string, value: number) => (
     <div className="p-2.5 rounded-lg bg-slate-800/60 border border-slate-700/70 text-center">
@@ -41,23 +41,33 @@ export function OverviewPanel({ analysis }: { analysis: Analysis }) {
   );
   return (
     <div className="space-y-4">
-      <div className="grid sm:grid-cols-3 gap-3">
-        <div className="sm:col-span-1 p-4 rounded-xl bg-slate-950 border border-slate-700 text-center">
-          <p className="text-slate-500" style={{ fontSize: "0.7rem", textTransform: "uppercase", letterSpacing: "0.06em" }}>Risk score</p>
+      <div className="grid gap-3">
+        <div className="p-4 rounded-xl bg-slate-950 border border-slate-700 text-center flex flex-wrap gap-4 items-center justify-between">
+          <div>
+          <p className="text-slate-400 text-xs font-medium">Risk score</p>
           <p className={GRADE_STYLE[faults.grade] ?? "text-slate-100"} style={{ fontSize: "2.2rem", fontWeight: 800, lineHeight: 1.1 }}>
             {faults.riskScore}
             <span className="text-slate-600" style={{ fontSize: "1rem", fontWeight: 500 }}>/100</span>
           </p>
           <p className={GRADE_STYLE[faults.grade]} style={{ fontSize: "0.8rem", fontWeight: 600 }}>{faults.grade}</p>
-          <div className="mt-3 flex justify-center gap-1.5 flex-wrap">
+          </div>
+          <div className="flex-1 min-w-40 text-left">
+            <p className="font-semibold text-sm text-slate-100">{faults.findings.length} {faults.findings.length === 1 ? "finding" : "findings"}</p>
+            <div className="flex gap-1.5 flex-wrap mt-2">
             {SEVERITY_ORDER.map((s) => (
               <span key={s} className={`px-1.5 py-0.5 rounded border ${SEVERITY_STYLE[s]}`} style={{ fontSize: "0.68rem" }}>
                 {faults.counts[s]} {s}
               </span>
             ))}
+            </div>
           </div>
+          {faults.findings.length > 0 && (
+            <button type="button" onClick={onFindings} className="inline-flex items-center gap-1.5 text-sm text-cyan-300 hover:text-cyan-100 py-2">
+              View findings <ArrowRight size={15} aria-hidden />
+            </button>
+          )}
         </div>
-        <div className="sm:col-span-2 grid grid-cols-3 sm:grid-cols-4 gap-2 content-start">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 content-start">
           {stat("Rungs", stats.rungs)}
           {stat("Instructions", stats.instructions)}
           {stat("Tags", stats.tags)}
@@ -72,7 +82,7 @@ export function OverviewPanel({ analysis }: { analysis: Analysis }) {
       <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-500/5 border border-amber-500/20 text-amber-200/80" style={{ fontSize: "0.75rem" }}>
         <ShieldAlert size={15} className="mt-0.5 flex-shrink-0" aria-hidden />
         <p>
-          Advisory only. Rule-based findings are exact for the logic shown; heuristic ones depend on tag names and say so. A qualified engineer must
+          Advisory only. Rules check the supplied logic. Some findings rely on tag names or assumptions about wiring. A qualified engineer must
           verify any change before it reaches a live system. This is not a functional-safety verification (IEC 61508 / IEC 61511).
         </p>
       </div>
@@ -93,7 +103,7 @@ export function OverviewPanel({ analysis }: { analysis: Analysis }) {
                 <span className="flex-1 min-w-0">
                   <span className="text-slate-200" style={{ fontSize: "0.76rem" }}>{CHECK_LABEL[k]}</span>
                   <span className="text-slate-500" style={{ fontSize: "0.68rem" }}> · {word}</span>
-                  {e.reason && e.status !== "FOUND" && <span className="block text-slate-600 truncate" style={{ fontSize: "0.66rem" }}>{e.reason}</span>}
+                  {e.reason && e.status !== "FOUND" && <span className="block text-slate-400" style={{ fontSize: "0.66rem" }}>{e.reason}</span>}
                 </span>
               </li>
             );

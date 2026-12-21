@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Info, Wrench } from "lucide-react";
+
 import { applyPatches, type Corrections, type Rung } from "../../engine";
 
 interface Props {
@@ -10,8 +11,8 @@ interface Props {
 
 export function CorrectionsPanel({ rungs, corrections, onApply }: Props) {
   const { patches, advisories } = corrections;
-  const [selected, setSelected] = useState<Set<string>>(() => new Set(patches.filter((p) => p.autoApplicable).map((p) => p.id)));
-  useEffect(() => setSelected(new Set(patches.filter((p) => p.autoApplicable).map((p) => p.id))), [patches]);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  useEffect(() => setSelected(new Set()), [patches]);
 
   const preview = useMemo(() => {
     const chosen = patches.filter((p) => selected.has(p.id));
@@ -33,16 +34,21 @@ export function CorrectionsPanel({ rungs, corrections, onApply }: Props) {
   return (
     <div className="space-y-4">
       {patches.length > 0 && (
+        <p className="text-sm text-slate-300">
+          Select the changes you want to review in the editor. Check the before and after logic, then verify each change in the simulator.
+        </p>
+      )}
+      {patches.length > 0 && (
         <ul className="space-y-2.5">
           {patches.map((p) => (
             <li key={p.id} className="p-3.5 rounded-xl bg-slate-950 border border-slate-700/80">
               <label className="flex items-start gap-2.5 cursor-pointer">
                 <input type="checkbox" checked={selected.has(p.id)} onChange={() => toggle(p.id)} className="mt-1 accent-cyan-500" />
-                <span className="flex-1">
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                   <span className="text-slate-100" style={{ fontSize: "0.84rem", fontWeight: 600 }}>{p.description}</span>
                   <span className="block text-slate-500" style={{ fontSize: "0.68rem" }}>
                     <span className="font-mono">{p.rule}</span> · rung{p.rungs.length > 1 ? "s" : ""} {p.rungs.join(", ")} ·{" "}
-                    {p.autoApplicable ? "safe structural change" : "needs your confirmation (field wiring or intent)"}
+                    {p.autoApplicable ? "structural change · review before applying" : "needs your confirmation (field wiring or intent)"}
                   </span>
                 </span>
               </label>
@@ -75,14 +81,14 @@ export function CorrectionsPanel({ rungs, corrections, onApply }: Props) {
 
       {patches.length > 0 && (
         <div className="flex items-center justify-between gap-2 flex-wrap p-3 rounded-xl bg-slate-800/40 border border-slate-700">
-          <p className="text-slate-400" style={{ fontSize: "0.75rem" }}>
+          <p role="status" className="text-slate-300" style={{ fontSize: "0.75rem" }}>
             {selected.size} of {patches.length} selected.
-            {preview && !preview.parse.ok && <span className="text-red-300"> The combined result does not parse; deselect a patch.</span>}
+            {preview && !preview.parse.ok && <span className="text-red-300"> {preview.parse.errors[0]?.message ?? "Review your selection."}</span>}
           </p>
           <button
             type="button"
             disabled={!preview || !preview.parse.ok}
-            onClick={() => preview && onApply(preview.text)}
+            onClick={() => preview?.parse.ok && onApply(preview.text)}
             className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950"
             style={{ fontSize: "0.8rem", fontWeight: 600 }}
           >

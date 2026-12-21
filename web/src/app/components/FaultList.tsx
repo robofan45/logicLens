@@ -17,7 +17,7 @@ export function FaultList({ findings, onLocate }: Props) {
   );
 
   if (!findings.length) {
-    return <p className="py-10 text-center text-emerald-300" style={{ fontSize: "0.85rem" }}>No findings. Every rule passed for this program.</p>;
+    return <p className="py-10 text-center text-emerald-300" style={{ fontSize: "0.85rem" }}>No findings from the checks that apply to this program.</p>;
   }
 
   return (

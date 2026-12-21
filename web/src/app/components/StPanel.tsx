@@ -8,7 +8,7 @@ export function StPanel({ st, name }: { st: StResult; name: string }) {
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <p className="text-slate-500" style={{ fontSize: "0.74rem" }}>
-          IEC 61131-3 Structured Text with the same scan semantics as the ladder (checked against the simulator in the test suite).
+          Draft IEC 61131-3 Structured Text. A subset of instructions is tested against the simulator. Review translation notes and verify on your target platform.
         </p>
         <div className="flex gap-2">
           <CopyButton text={st.code} />

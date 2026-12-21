@@ -35,14 +35,14 @@ export function SimulatorPanel({ rungs }: { rungs: Rung[] }) {
   const computed = sim.tags.filter((t) => !inputKeys.has(tagKey(t)));
   const instances = [...xref.instances.values()];
 
-  const wiringOf = useCallback((t: string): Wiring => wiring[t] ?? defaultWiring(t), [wiring]);
-  const bitOf = useCallback((t: string) => (wiringOf(t) === "NO" ? !!actuated[t] : !actuated[t]), [actuated, wiringOf]);
+  const wiringOf = useCallback((t: string): Wiring => Object.hasOwn(wiring, t) ? wiring[t] : defaultWiring(t), [wiring]);
+  const bitOf = useCallback((t: string) => (wiringOf(t) === "NO" ? actuated[t] === true : actuated[t] !== true), [actuated, wiringOf]);
 
   // keep the latest input picture in a ref so the interval never runs on stale state
   const inputsRef = useRef<() => void>(() => undefined);
   inputsRef.current = () => {
     for (const t of boolInputs) sim.setInput(t, bitOf(t));
-    for (const t of numInputs) sim.setInput(t, numbers[t] ?? 0);
+    for (const t of numInputs) sim.setInput(t, Object.hasOwn(numbers, t) ? numbers[t] : 0);
   };
 
   const doScan = useCallback(() => {
@@ -128,16 +128,16 @@ export function SimulatorPanel({ rungs }: { rungs: Rung[] }) {
         <section className="lg:col-span-2 p-3 rounded-xl bg-slate-950 border border-slate-700/70" aria-label="Field inputs">
           <h3 className="text-slate-300 mb-2" style={{ fontSize: "0.8rem", fontWeight: 600 }}>Field inputs</h3>
           {boolInputs.length === 0 && numInputs.length === 0 && <p className="text-slate-500" style={{ fontSize: "0.72rem" }}>This program reads no external inputs.</p>}
-          <ul className="grid sm:grid-cols-2 xl:grid-cols-3 gap-1.5">
+          <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-2">
             {boolInputs.map((t) => {
               const bit = bitOf(t);
-              const on = !!actuated[t];
+              const on = actuated[t] === true;
               return (
                 <li key={t} className="flex items-center gap-2" style={{ fontSize: "0.74rem" }}>
                   <button
                     type="button"
                     aria-pressed={on}
-                    onClick={() => setActuated((a) => ({ ...a, [t]: !a[t] }))}
+                    onClick={() => setActuated((a) => ({ ...a, [t]: a[t] !== true }))}
                     className={`flex-1 min-w-0 text-left px-2 py-1.5 rounded-lg border truncate ${on ? "bg-cyan-500/15 border-cyan-500/40 text-cyan-200" : "bg-slate-800/60 border-slate-700 text-slate-300"}`}
                     style={{ fontSize: "0.74rem" }}
                     title={`${t}: ${on ? "actuated" : "released"}, bit = ${bit ? 1 : 0}`}
@@ -161,11 +161,11 @@ export function SimulatorPanel({ rungs }: { rungs: Rung[] }) {
             })}
             {numInputs.map((t) => (
               <li key={t} className="flex items-center gap-2" style={{ fontSize: "0.74rem" }}>
-                <label className="flex-1 font-mono text-slate-300 truncate" htmlFor={`num-${t}`}>{t}</label>
+                <label className="flex-1 font-mono text-slate-300 truncate" htmlFor={`num-${encodeURIComponent(t)}`}>{t}</label>
                 <input
-                  id={`num-${t}`}
+                  id={`num-${encodeURIComponent(t)}`}
                   type="number"
-                  value={numbers[t] ?? 0}
+                  value={Object.hasOwn(numbers, t) ? numbers[t] : 0}
                   onChange={(e) => setNumbers((n) => ({ ...n, [t]: Number(e.target.value) || 0 }))}
                   className="w-24 px-2 py-1 rounded bg-slate-800 border border-slate-700 text-slate-200"
                 />

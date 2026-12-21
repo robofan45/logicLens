@@ -21,7 +21,13 @@ export function Docs() {
         <ul className="lg:sticky lg:top-6 flex lg:flex-col gap-1 flex-wrap">
           {SECTIONS.map((s) => (
             <li key={s.id}>
-              <a href={`#${s.id}`} className="block px-3 py-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800" style={{ fontSize: "0.82rem" }}>{s.label}</a>
+              <a href={`#${s.id}`} onClick={(event) => {
+                event.preventDefault();
+                const section = document.getElementById(s.id);
+                section?.setAttribute("tabindex", "-1");
+                section?.focus({ preventScroll: true });
+                section?.scrollIntoView({ block: "start" });
+              }} className="block px-3 py-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800" style={{ fontSize: "0.82rem" }}>{s.label}</a>
             </li>
           ))}
         </ul>
@@ -33,6 +39,7 @@ export function Docs() {
           <ol className="mt-3 list-decimal ml-5 space-y-1.5">
             <li>Open the <Link to="/analyzer" className="text-cyan-300 hover:underline">Analyzer</Link>.</li>
             <li>Paste rungs as text (copy a rung in Studio 5000 or RSLogix and paste: the clipboard holds neutral text), or switch to <em>Image</em> and upload a screenshot.</li>
+            <li>Check the recognised text, including any unread operands marked <code className={code}>?</code>. The image model is experimental.</li>
             <li>Pick the PLC platform (it tunes address-style rules) and press <strong>Analyse</strong> (or <kbd className={code}>Ctrl</kbd>+<kbd className={code}>Enter</kbd>).</li>
             <li>Read the risk score and findings, check the ladder view, load suggested corrections, export Structured Text or a report, and try the logic in the simulator.</li>
           </ol>
@@ -86,7 +93,7 @@ NO(Start)TON(T1,T#5s);                        // IEC aliases`}
         <section id="checks" className="scroll-mt-6">
           <h2 className="text-slate-100" style={{ fontSize: "1.1rem", fontWeight: 700 }}>Checks ({Object.keys(RULE_DOCS).length})</h2>
           <p className="mt-2">
-            <strong>Rules</strong> are exact for the logic given. <strong>Heuristics</strong> read intent from tag names (START, STOP, MOTOR, ESTOP…) and carry a lower
+            <strong>Rules</strong> check the supplied rungs using the supported instruction semantics. <strong>Heuristics</strong> read intent from tag names (START, STOP, MOTOR, ESTOP…) and carry a lower
             confidence; treat them as questions to answer, not verdicts. Every finding maps onto the 19-item checklist of the LogicLens prompt playbook. The risk score
             combines findings as 100 × (1 − Π(1 − w)) with w = 0.45 critical, 0.25 high, 0.10 medium, 0.02 low.
           </p>
@@ -117,7 +124,7 @@ NO(Start)TON(T1,T#5s);                        // IEC aliases`}
           <h2 className="text-slate-100" style={{ fontSize: "1.1rem", fontWeight: 700 }}>Structured Text export</h2>
           <p className="mt-2">
             Generates an IEC 61131-3 <code className={code}>PROGRAM</code> with declarations and one call per timer/counter instance per scan. Tag names become
-            valid identifiers (the original name stays in a comment). Forward jumps become <code className={code}>IF NOT … THEN</code> blocks and MCR zones
+            valid identifiers (the original name stays in a comment). Forward jumps use a scan destination and MCR zones
             become IF/ELSE blocks. Untranslatable constructs (backward jumps, JSR targets) are commented and listed as warnings. RTO becomes the vendor block{" "}
             <code className={code}>TONR</code>. Review the code before importing it into your IDE.
           </p>
@@ -127,8 +134,8 @@ NO(Start)TON(T1,T#5s);                        // IEC aliases`}
           <h2 className="text-slate-100" style={{ fontSize: "1.1rem", fontWeight: 700 }}>Server and privacy</h2>
           <ul className="mt-2 list-disc ml-5 space-y-1.5">
             <li>Parsing, checks, trace, corrections, Structured Text and the simulator run entirely in your browser. They work offline.</li>
-            <li>Image recognition and AI explanations need the LogicLens server (<code className={code}>backend/</code>). Images are decoded in memory and never written to disk or logs.</li>
-            <li>AI explanations send the program text and findings to the server, which calls Anthropic's Claude API. Nothing is sent unless you press the AI buttons.</li>
+            <li>Image recognition and AI explanations need the LogicLens server (<code className={code}>backend/</code>). Local recognition processes images in server memory. Servers configured for Claude vision or hybrid recognition also send images to Anthropic.</li>
+            <li>AI explanations send the program text and findings to the server, which calls Anthropic's Claude API. Chat also sends your questions and prior messages. Use these tools only with data you are authorised to share.</li>
             <li>History is kept in this browser's local storage (newest 50 analyses, no images). Delete it any time from the History page.</li>
             <li>Endpoints: <code className={code}>POST /api/analyze/parse</code> (image), <code className={code}>POST /api/analyze/text</code>, <code className={code}>POST /api/analyze/explain</code>,{" "}
               <code className={code}>POST /api/chat</code>, <code className={code}>GET /api/meta</code>, <code className={code}>GET /health</code>. See <code className={code}>backend/README.md</code>.</li>

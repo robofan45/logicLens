@@ -1,3 +1,45 @@
 @import './fonts.css';
 @import './tailwind.css';
 @import './theme.css';
+
+@theme {
+  --color-slate-950: #090f18;
+  --color-slate-900: #101b2a;
+  --color-slate-800: #1d2d40;
+  --color-slate-700: #314357;
+  --color-slate-600: #95a8bc;
+  --color-slate-500: #9cacc0;
+  --color-slate-400: #a9bbce;
+  --color-cyan-300: #65e5ed;
+  --color-cyan-400: #31d3e3;
+}
+
+.logic-grid {
+  background-color: #0a1421;
+  background-image: radial-gradient(#273d52 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+button:enabled, select:enabled { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+main { overflow-wrap: anywhere; scrollbar-gutter: stable; }
+main :focus-visible, aside :focus-visible {
+  outline: 2px solid var(--color-cyan-300);
+  outline-offset: 2px;
+}
+main:focus { outline: none; }
+.analyzer [role="tablist"] { gap: .25rem; }
+.analyzer [role="tab"] { min-height: 2.3rem; }
+.analyzer [role="tab"][aria-selected="true"] {
+  background: #123441;
+  border-color: #286077;
+  color: #8cecf2;
+}
+.analyzer [role="tab"]:disabled { opacity: .65; }
+.analyzer [role="tabpanel"] { min-width: 0; }
+@media (max-width: 639px) {
+  .analyzer [role="tab"] { min-height: 2.6rem; padding-inline: .55rem; }
+  .analyzer [role="tablist"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .analyzer [role="tab"] svg { display: none; }
+  main { scrollbar-gutter: auto; }
+}

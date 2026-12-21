@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
-import { BookOpen, ChevronLeft, ChevronRight, Cpu, History, Home, Menu, X } from "lucide-react";
+import { BookOpen, ChevronLeft, ChevronRight, Cpu, History, Home } from "lucide-react";
 import { useBackend } from "../lib/useBackend";
 import iconUrl from "../../assets/icon.svg";
 import { STANDALONE } from "../lib/runtime";
@@ -24,7 +24,7 @@ function ServerStatus({ collapsed }: { collapsed: boolean }) {
   return (
     <div className="flex items-center gap-2 px-3 py-2 text-slate-500" style={{ fontSize: "0.7rem" }} title={text} role="status">
       <span className={`w-2 h-2 rounded-full flex-shrink-0 ${color}`} aria-hidden />
-      {!collapsed && <span className="truncate">{text}</span>}
+      {!collapsed && <span>{text}</span>}
       {collapsed && <span className="sr-only">{text}</span>}
     </div>
   );
@@ -32,32 +32,33 @@ function ServerStatus({ collapsed }: { collapsed: boolean }) {
 
 export function Layout() {
   const [collapsed, setCollapsed] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const content = useRef<HTMLElement>(null);
   const location = useLocation();
 
-  useEffect(() => setMobileOpen(false), [location.pathname]);
+  useEffect(() => {
+    if (content.current) content.current.scrollTop = 0;
+  }, [location.pathname, location.search]);
   useEffect(() => {
     const titles: Record<string, string> = { "/": "LogicLens", "/analyzer": "Analyzer · LogicLens", "/history": "History · LogicLens", "/docs": "Docs · LogicLens" };
     document.title = titles[location.pathname] ?? "LogicLens";
   }, [location.pathname]);
 
-  const nav = (
-    <nav className="flex-1 px-2 py-4 space-y-1" aria-label="Main">
+  const nav = (mobile: boolean) => (
+    <nav className={mobile ? "grid grid-cols-4 px-2 pb-2 gap-1" : "flex-1 px-2 py-4 space-y-1"} aria-label="Main">
       {NAV.map((item) => (
         <NavLink
           key={item.path}
           to={item.path}
           end={item.path === "/"}
           className={({ isActive }) =>
-            `flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 ${
+            `${mobile ? "flex flex-col gap-1 py-1.5" : "flex gap-3 px-3 py-2.5"} items-center rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 ${
               isActive ? "bg-cyan-500/10 text-cyan-300 border border-cyan-500/20" : "text-slate-400 hover:bg-slate-800 hover:text-slate-200 border border-transparent"
             }`
           }
-          title={collapsed ? item.label : undefined}
+          title={collapsed && !mobile ? item.label : undefined}
         >
           {item.icon}
-          {!collapsed && <span style={{ fontSize: "0.875rem", whiteSpace: "nowrap" }}>{item.label}</span>}
-          {collapsed && <span className="sr-only">{item.label}</span>}
+          <span className={mobile ? "text-xs" : collapsed ? "sr-only" : "text-sm"}>{item.label}</span>
         </NavLink>
       ))}
     </nav>
@@ -78,18 +79,18 @@ export function Layout() {
   );
 
   return (
-    <div className="flex h-screen bg-slate-950 text-slate-100 overflow-hidden">
-      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[60] focus:px-3 focus:py-2 focus:rounded-lg focus:bg-cyan-500 focus:text-slate-950">
+    <div className="flex h-dvh bg-slate-950 text-slate-100 overflow-hidden">
+      <a href="#main" onClick={(event) => { event.preventDefault(); content.current?.focus(); }} className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[60] focus:px-3 focus:py-2 focus:rounded-lg focus:bg-cyan-500 focus:text-slate-950">
         Skip to content
       </a>
 
       {/* desktop sidebar */}
       <aside
-        className="hidden lg:flex flex-col bg-slate-900 border-r border-slate-800 transition-[width] duration-200"
+        className="hidden lg:flex shrink-0 flex-col bg-slate-900 border-r border-slate-800 transition-[width] duration-200"
         style={{ width: collapsed ? 68 : 228 }}
       >
         {brand}
-        {nav}
+        {nav(false)}
         <div className="px-2 py-3 border-t border-slate-800 space-y-1">
           <ServerStatus collapsed={collapsed} />
           <button
@@ -104,32 +105,18 @@ export function Layout() {
         </div>
       </aside>
 
-      {/* mobile drawer */}
-      {mobileOpen && (
-        <div className="lg:hidden fixed inset-0 z-50 flex">
-          <div className="absolute inset-0 bg-black/60" onClick={() => setMobileOpen(false)} aria-hidden />
-          <aside className="relative w-64 h-full flex flex-col bg-slate-900 border-r border-slate-800" aria-label="Menu">
-            <button type="button" onClick={() => setMobileOpen(false)} aria-label="Close menu" className="absolute top-4 right-3 p-2 rounded-lg text-slate-400 hover:bg-slate-800">
-              <X size={18} aria-hidden />
-            </button>
-            {brand}
-            {nav}
-            <div className="px-2 py-3 border-t border-slate-800"><ServerStatus collapsed={false} /></div>
-          </aside>
-        </div>
-      )}
-
-      <div className="flex-1 flex flex-col overflow-hidden">
-        <div className="lg:hidden flex items-center gap-3 px-4 py-3 bg-slate-900 border-b border-slate-800">
-          <button type="button" onClick={() => setMobileOpen(true)} aria-label="Open menu" aria-expanded={mobileOpen} className="p-2 rounded-lg text-slate-400 hover:bg-slate-800">
-            <Menu size={20} aria-hidden />
-          </button>
-          <img src={iconUrl} alt="" width={24} height={24} className="rounded" />
-          <span className="text-cyan-400" style={{ fontWeight: 700 }}>
-            Logic<span className="text-white">Lens</span>
-          </span>
-        </div>
-        <main id="main" className="flex-1 overflow-y-auto focus:outline-none" tabIndex={-1}>
+      <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+        <header className="lg:hidden bg-slate-900 border-b border-slate-800 shrink-0">
+          <div className="flex items-center justify-between gap-3 pl-4 pr-1 pt-1.5 pb-1">
+            <span className="flex items-center gap-2 font-bold">
+              <img src={iconUrl} alt="" width={24} height={24} className="rounded" />
+              <span className="text-cyan-400">Logic<span className="text-white">Lens</span></span>
+            </span>
+            <ServerStatus collapsed={false} />
+          </div>
+          {nav(true)}
+        </header>
+        <main id="main" ref={content} className="flex-1 min-h-0 overflow-y-auto focus:outline-none" tabIndex={-1}>
           <Outlet />
         </main>
       </div>

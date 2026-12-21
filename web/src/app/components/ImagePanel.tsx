@@ -44,9 +44,13 @@ export function ImagePanel({ platform, onRecognized }: Props) {
   }, [preview]);
 
   const accept = (f: File | undefined | null) => {
+    if (!f) return;
+    abortRef.current?.abort();
+    setBusy(false);
     setError(null);
     setResult(null);
-    if (!f) return;
+    setFile(null);
+    setPreview(null);
     if (!TYPES.includes(f.type)) {
       setError("Use a PNG, JPEG or WEBP image (screenshots and phone photos work).");
       return;
@@ -55,7 +59,6 @@ export function ImagePanel({ platform, onRecognized }: Props) {
       setError(`The image is ${(f.size / 1024 / 1024).toFixed(1)} MB; the server accepts up to ${maxMb} MB.`);
       return;
     }
-    if (preview) URL.revokeObjectURL(preview);
     setFile(f);
     setPreview(URL.createObjectURL(f));
   };
@@ -70,12 +73,13 @@ export function ImagePanel({ platform, onRecognized }: Props) {
     setResult(null);
     try {
       const res = await api.parseImage(file, platform, ctrl.signal);
+      if (ctrl.signal.aborted) return;
       setResult(res);
       if (!res.rungs.length) setError("No rungs were recognised. Try a sharper, straighter image or paste the ladder text instead.");
     } catch (e) {
       if (!ctrl.signal.aborted) setError(friendlyMessage(e));
     } finally {
-      setBusy(false);
+      if (!ctrl.signal.aborted) setBusy(false);
     }
   };
 
@@ -119,7 +123,7 @@ export function ImagePanel({ platform, onRecognized }: Props) {
       >
         <ImageUp size={26} className="mx-auto text-slate-500" aria-hidden />
         <p className="text-slate-300 mt-2" style={{ fontSize: "0.85rem" }}>Drop a screenshot or photo of a ladder diagram</p>
-        <p className="text-slate-500" style={{ fontSize: "0.72rem" }}>PNG, JPEG or WEBP, up to {maxMb} MB. Processed in memory and not stored.</p>
+        <p className="text-slate-500" style={{ fontSize: "0.72rem" }}>PNG, JPEG or WEBP, up to {maxMb} MB. Recognition sends the image to your server.</p>
         <div className="mt-3 flex items-center justify-center gap-2 flex-wrap">
           <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700 cursor-pointer focus-within:ring-2 focus-within:ring-cyan-500" style={{ fontSize: "0.8rem" }}>
             <ImageUp size={14} aria-hidden /> Choose image
@@ -132,6 +136,10 @@ export function ImagePanel({ platform, onRecognized }: Props) {
         </div>
       </div>
 
+      {backend.meta?.engines.active?.includes("claude") || backend.meta?.engines.active === "hybrid" || !backend.meta && !offline ? (
+        <p className="text-amber-200 text-xs">Experimental recognition may send images to Claude. Only upload diagrams you can share.</p>
+      ) : null}
+
       {preview && (
         <div className="space-y-3">
           {result && boxes.length ? (
@@ -142,7 +150,7 @@ export function ImagePanel({ platform, onRecognized }: Props) {
           <button
             type="button"
             onClick={recognise}
-            disabled={busy || offline || noEngine}
+            disabled={busy || offline || noEngine || backend.status === "checking"}
             className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 disabled:cursor-not-allowed"
             style={{ fontWeight: 600, fontSize: "0.85rem" }}
           >
@@ -185,8 +193,8 @@ export function ImagePanel({ platform, onRecognized }: Props) {
               {result.warnings.slice(0, 10).map((w, i) => <li key={i}>• {w}</li>)}
             </ul>
           )}
-          <p className="text-slate-500" style={{ fontSize: "0.72rem" }}>
-            Check the recognised text against the image ("?" marks operands that could not be read), then analyse.
+          <p className="text-amber-200" style={{ fontSize: "0.78rem" }}>
+            Experimental recognition can misread addresses or miss branches. Compare each rung with the image. A “?” means an operand was unreadable.
           </p>
           <button
             type="button"

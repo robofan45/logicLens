@@ -3,7 +3,7 @@
 // simulator power flow, selection.
 
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
-import { SPEC, type Branch, type Instr, type InstrPower, type Rung, type Seq, type Severity } from "../../engine";
+import { iterInstructions, SPEC, type Branch, type Instr, type InstrPower, type Rung, type Seq, type Severity } from "../../engine";
 
 const CONTACT_W = 76;
 const BOX_W = 132;
@@ -211,7 +211,7 @@ function drawInstr(ctx: Ctx, ins: Instr, x: number, y: number, size: Size) {
       tabIndex={interactive ? 0 : undefined}
       aria-label={interactive ? label : undefined}
       aria-pressed={interactive ? selected : undefined}
-      style={interactive ? { cursor: "pointer", outline: "none" } : undefined}
+      style={interactive ? { cursor: "pointer" } : undefined}
       onClick={interactive ? () => onSelect?.(ins.id) : undefined}
       onKeyDown={interactive ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect?.(ins.id); } } : undefined}
     >
@@ -284,7 +284,14 @@ function useAvailableWidth(): [React.RefObject<HTMLDivElement>, number] {
 function LadderDiagramImpl(props: LadderDiagramProps) {
   const { rungs, maxRungs = 150 } = props;
   const [wrapRef, available] = useAvailableWidth();
-  const shown = rungs.slice(0, maxRungs);
+  const selectedIndex = props.selectedId
+    ? rungs.findIndex(rung => [...iterInstructions(rung.body)].some(instr => instr.id === props.selectedId))
+    : -1;
+  const start = selectedIndex >= maxRungs ? selectedIndex - Math.floor(maxRungs / 2) : 0;
+  const shown = rungs.slice(start, start + maxRungs);
+  useEffect(() => {
+    if (props.selectedId) wrapRef.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [props.selectedId, wrapRef]);
   const layouts = shown.map((r) => {
     const { prefix, suffix } = splitRung(r);
     const ps = prefix.items.length ? measureSeq(prefix) : { w: 0, h: ROW_H };
@@ -343,7 +350,7 @@ function LadderDiagramImpl(props: LadderDiagramProps) {
       </svg>
       {rungs.length > shown.length && (
         <p className="text-slate-500 mt-2" style={{ fontSize: "0.75rem" }}>
-          Showing the first {shown.length} of {rungs.length} rungs.
+          Showing rungs {start + 1}–{start + shown.length} of {rungs.length}.
         </p>
       )}
     </div>

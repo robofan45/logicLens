@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import {
   AlertTriangle, Binary, Bot, Code2, Cpu, FileDown, GitBranch, Image as ImageIcon, KeyRound, LayoutDashboard,
@@ -22,7 +22,7 @@ import { downloadText, safeFileName } from "../lib/download";
 import { getHistoryEntry, newId, saveToHistory } from "../lib/history";
 import { PLATFORMS, isPlatformId, type PlatformId } from "../lib/platforms";
 import { buildReport } from "../lib/report";
-import { getSample, SAMPLES } from "../lib/samples";
+import { getSample } from "../lib/samples";
 import { useBackend } from "../lib/useBackend";
 
 type ResultTab = "overview" | "ladder" | "trace" | "faults" | "corrections" | "st" | "simulator" | "ai";
@@ -33,6 +33,7 @@ interface Analyzed {
   platform: PlatformId;
   source: "text" | "image";
   at: string;
+  name: string;
 }
 
 const SEV_RANK: Record<Severity, number> = { critical: 4, high: 3, medium: 2, low: 1 };
@@ -49,17 +50,26 @@ function useDebounced<T>(value: T, ms: number): T {
 
 export function Analyzer() {
   const [params] = useSearchParams();
+  return <Workbench key={params.toString()} params={params} />;
+}
+
+function Workbench({ params }: { params: URLSearchParams }) {
   const initial = useMemo(() => {
     const h = params.get("h");
     const entry = h ? getHistoryEntry(h) : undefined;
     if (entry) return { text: entry.text, name: entry.name, platform: entry.platform, auto: true, source: entry.source };
-    const sample = getSample(params.get("sample")) ?? SAMPLES[0];
-    return { text: sample.text, name: sample.name, platform: sample.platform, auto: params.has("sample"), source: "text" as const };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    const sample = getSample(params.get("sample"));
+    return sample
+      ? { text: sample.text, name: sample.name, platform: sample.platform, auto: true, source: "text" as const }
+      : { text: "", name: "My program", platform: "unknown" as const, auto: false, source: "text" as const };
+  }, [params]);
 
   const backend = useBackend();
-  const [mode, setMode] = useState<InputMode>("text");
+  const [mode, setMode] = useState<InputMode>(params.get("input") === "image" ? "image" : "text");
+  const [error, setError] = useState("");
+  const [keyStatus, setKeyStatus] = useState("");
+  const pending = useRef<ReturnType<typeof setTimeout>>();
+  const resultsRef = useRef<HTMLDivElement>(null);
   const [text, setText] = useState(initial.text);
   const [name, setName] = useState(initial.name);
   const [platform, setPlatform] = useState<PlatformId>(initial.platform);
@@ -72,7 +82,7 @@ export function Analyzer() {
   const [tab, setTab] = useState<ResultTab>("overview");
   const [selected, setSelected] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
-  const [keyDraft, setKeyDraft] = useState(apiKey.get());
+  const [keyDraft, setKeyDraft] = useState(apiKey.get);
   const [saveNote, setSaveNote] = useState<string | null>(null);
 
   const debounced = useDebounced(text, 250);
@@ -80,24 +90,37 @@ export function Analyzer() {
 
   const run = useCallback(
     // programName: pass it when the name changes in the same event (state updates land after this call)
-    (programText: string, src: "text" | "image", plat: PlatformId, programName: string = name) => {
+    (programText: string, src: "text" | "image", plat: PlatformId, programName: string = name, reopen = false) => {
+      if (!programText.trim()) return;
+      clearTimeout(pending.current);
+      setError("");
+      setSaveNote(null);
       setRunning(true);
       // let the spinner paint before the (synchronous, usually < 50 ms) analysis
-      setTimeout(() => {
-        const a = analyzeProgram(programText, {
-          platform: plat,
-          context,
-          programName,
-          generatedAt: new Date().toISOString().slice(0, 10),
-          now: () => performance.now(),
-        });
+      pending.current = setTimeout(() => {
+        let a: Analysis;
+        try {
+          a = analyzeProgram(programText, {
+            platform: plat,
+            context,
+            programName,
+            generatedAt: new Date().toISOString().slice(0, 10),
+            now: () => performance.now(),
+          });
+        } catch (err) {
+          setAnalysis(null);
+          setAnalyzed(null);
+          setError(err instanceof Error ? `Analysis failed. ${err.message}` : "Analysis failed. Check the program and try again.");
+          return;
+        } finally {
+          setRunning(false);
+        }
         const at = new Date().toISOString();
         setAnalysis(a);
-        setAnalyzed({ text: programText, platform: plat, source: src, at });
+        setAnalyzed({ text: programText, platform: plat, source: src, at, name: programName });
         setSelected(null);
-        setTab("overview");
-        setRunning(false);
-        if (a.parse.rungs.length) {
+        setTab(params.get("tab") === "faults" && programText === initial.text ? "faults" : "overview");
+        if (a.parse.rungs.length && !reopen) {
           const ok = saveToHistory({
             id: newId(),
             name: programName.trim() || "Untitled analysis",
@@ -115,13 +138,22 @@ export function Analyzer() {
         }
       }, 0);
     },
-    [context, name],
+    [context, name, params, initial.text],
   );
 
   useEffect(() => {
-    if (initial.auto) run(initial.text, initial.source, initial.platform);
+    if (initial.auto) run(initial.text, initial.source, initial.platform, initial.name, params.has("h"));
+    return () => clearTimeout(pending.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (analysis && resultsRef.current && window.matchMedia?.("(max-width: 1023px)").matches) {
+      resultsRef.current.focus({ preventScroll: true });
+      const main = resultsRef.current.closest("main");
+      if (main) main.scrollTop += resultsRef.current.getBoundingClientRect().top - main.getBoundingClientRect().top - 12;
+    }
+  }, [analysis]);
 
   const onRecognized = (programText: string, res: ProgramResponse, fileName?: string) => {
     const plat = res.platform !== "unknown" ? res.platform : platform;
@@ -153,8 +185,9 @@ export function Analyzer() {
     return out;
   }, [analysis]);
 
-  const stale = analyzed !== null && (analyzed.text !== text || analyzed.platform !== platform);
-  const ok = !!analysis && analysis.parse.rungs.length > 0;
+  const stale = analyzed !== null && (analyzed.text !== text || analyzed.platform !== platform || analyzed.name !== name);
+  const ok = !!analysis && analysis.parse.rungs.length > 0 && !stale && mode === "text";
+  const complete = ok && analysis.parse.ok;
 
   const stages: StageView[] = useMemo(() => {
     const t = analysis?.timingsMs;
@@ -163,7 +196,7 @@ export function Analyzer() {
       analyzed?.source === "image" && recognition
         ? { id: "recognize", label: "Recognise image", status: "done", ms: recognition.timing_ms?.total, detail: `${recognition.engine.name}, ${recognition.rungs.length} rungs` }
         : { id: "recognize", label: "Recognise image", status: "skipped", detail: "text input" };
-    if (!analysis) return [recog, ...["Parse ladder text", "Trace signal flow", "Run checks", "Suggest corrections", "Generate Structured Text"].map((label, i) => ({ id: `s${i}`, label, status: st(false) }))];
+    if (!analysis || stale || mode === "image") return [{ ...recog, status: mode === "image" ? "pending" : "skipped", detail: undefined }, ...["Parse ladder text", "Trace signal flow", "Run checks", "Suggest corrections", "Generate Structured Text"].map((label, i) => ({ id: `s${i}`, label, status: st(false) }))];
     const p = analysis.parse;
     return [
       recog,
@@ -173,7 +206,7 @@ export function Analyzer() {
       { id: "fix", label: "Suggest corrections", status: ok ? "done" : "skipped", ms: t?.corrections, detail: ok ? `${analysis.corrections.patches.length} patches` : undefined },
       { id: "st", label: "Generate Structured Text", status: ok ? "done" : "skipped", ms: t?.st, detail: ok ? `${analysis.st.code.split("\n").length} lines` : undefined },
     ];
-  }, [analysis, analyzed, recognition, running, ok]);
+  }, [analysis, analyzed, recognition, running, ok, stale, mode]);
 
   const tabs: TabDef<ResultTab>[] = [
     { id: "overview", label: "Overview", icon: <LayoutDashboard size={13} aria-hidden /> },
@@ -208,13 +241,13 @@ export function Analyzer() {
   };
 
   return (
-    <div className="min-h-full bg-slate-950">
-      <div className="max-w-7xl mx-auto px-4 py-6 space-y-5">
+    <div className="min-h-full bg-slate-950 analyzer">
+      <div className="max-w-[1500px] mx-auto px-3 sm:px-6 py-6 space-y-5">
         <header className="flex items-start justify-between gap-3 flex-wrap">
           <div>
             <h1 className="text-slate-100" style={{ fontSize: "1.35rem", fontWeight: 700, letterSpacing: "-0.02em" }}>Ladder logic analyzer</h1>
             <p className="text-slate-500 mt-0.5" style={{ fontSize: "0.82rem" }}>
-              Paste ladder text or recognise a screenshot, then get checks, a signal trace, corrections, Structured Text and a live simulator.
+              Paste your rungs, upload a diagram or load an example to begin.
             </p>
           </div>
           <button
@@ -244,9 +277,16 @@ export function Analyzer() {
                 <span className="text-slate-400 flex items-center gap-1.5 mb-1.5"><KeyRound size={12} aria-hidden /> Server API key (if required)</span>
                 <span className="flex gap-2">
                   <input type="password" value={keyDraft} onChange={(e) => setKeyDraft(e.target.value)} autoComplete="off" className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 focus:outline-none focus:border-cyan-500" />
-                  <button type="button" onClick={() => { apiKey.set(keyDraft); void backend.refresh(); }} className="px-3 py-2 rounded-lg bg-slate-700 text-slate-200">Save</button>
+                  <button type="button" onClick={async () => {
+                    if (!apiKey.set(keyDraft)) {
+                      setKeyStatus("Unable to save the key. Allow session storage and try again.");
+                      return;
+                    }
+                    await backend.refresh();
+                    setKeyStatus(keyDraft.trim() ? "Saved for this tab." : "Key removed.");
+                  }} className="px-3 py-2 rounded-lg bg-slate-700 text-slate-200">Save</button>
                 </span>
-                <span className="text-slate-600 block mt-1">Kept for this browser tab only.</span>
+                <span className="text-slate-600 block mt-1">{keyStatus || "Kept for this browser tab only."}</span>
               </label>
               <div style={{ fontSize: "0.75rem" }}>
                 <span className="text-slate-400 block mb-1.5">Server</span>
@@ -262,8 +302,11 @@ export function Analyzer() {
           </Card>
         )}
 
-        <div className="grid lg:grid-cols-5 gap-5">
-          <div className="lg:col-span-2 space-y-5 min-w-0">
+        {!initial.auto && (params.has("h") || params.has("sample")) && (
+          <p className="text-amber-200 text-sm" role="status">That analysis is unavailable. Paste a program or choose another example.</p>
+        )}
+        <div className="grid lg:grid-cols-[minmax(320px,2fr)_minmax(0,3fr)] gap-5">
+          <div className="space-y-5 min-w-0">
             <Card>
               <Tabs<InputMode>
                 label="Input"
@@ -292,6 +335,7 @@ export function Analyzer() {
               </div>
               <div className="mt-3 flex items-center gap-2">
                 <select
+                  disabled={running}
                   aria-label="PLC platform"
                   value={platform}
                   onChange={(e) => isPlatformId(e.target.value) && setPlatform(e.target.value)}
@@ -300,7 +344,7 @@ export function Analyzer() {
                 >
                   {PLATFORMS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
                 </select>
-                <button
+                {mode === "text" && <button
                   type="button"
                   onClick={() => run(text, source, platform)}
                   disabled={running || !text.trim()}
@@ -309,34 +353,49 @@ export function Analyzer() {
                 >
                   {running ? <Loader2 size={15} className="animate-spin" aria-hidden /> : <Cpu size={15} aria-hidden />}
                   {running ? "Analysing…" : "Analyse"}
-                </button>
+                </button>}
               </div>
-              {stale && (
+              {error && <p role="alert" className="text-red-300 text-sm mt-3">{error}</p>}
+              {stale && mode === "text" && (
                 <p className="mt-2 text-amber-300/90" style={{ fontSize: "0.72rem" }} role="status">
-                  The program or platform changed since the last analysis. Analyse again to update the results.
+                  The input changed. Analyse again to update the results.
                 </p>
               )}
             </Card>
 
-            <Card title="Pipeline" icon={<Workflow size={15} className="text-cyan-400" aria-hidden />}>
+            <Card className="hidden lg:block" title="Pipeline" icon={<Workflow size={15} className="text-cyan-400" aria-hidden />}>
               <PipelineStepper stages={stages} />
               {saveNote && <p className="mt-2 text-amber-300/80" style={{ fontSize: "0.7rem" }}>{saveNote}</p>}
             </Card>
           </div>
 
-          <div className="lg:col-span-3 min-w-0">
-            {!analysis ? (
+          <div ref={resultsRef} tabIndex={-1} aria-label="Analysis results" role="region" className="min-w-0 scroll-mt-3">
+            {ok && (
+              <button type="button" className="lg:hidden mb-3 py-2 px-3 text-sm rounded-lg border border-slate-700 text-cyan-300"
+                onClick={() => document.getElementById("llt-editor")?.focus()}>
+                Back to editor
+              </button>
+            )}
+            {saveNote && <p className="lg:hidden text-xs text-amber-200 mb-3" role="status">{saveNote}</p>}
+            {!analysis || stale || mode === "image" ? (
               <div className="h-full min-h-72 flex flex-col items-center justify-center gap-3 py-16 px-4 text-center rounded-xl bg-slate-900 border border-dashed border-slate-700">
                 <Cpu size={30} className="text-slate-600" aria-hidden />
-                <p className="text-slate-300" style={{ fontWeight: 500 }}>Results appear here</p>
-                <p className="text-slate-500 max-w-sm" style={{ fontSize: "0.8rem" }}>
-                  The example on the left is a real program with real mistakes in it. Press Analyse, or load one of the other examples.
+                <p className="text-slate-200 font-semibold">{mode === "image" ? "Review the recognised rungs" : stale ? "Ready to update" : "Results appear here"}</p>
+                <p className="text-slate-400 max-w-sm text-sm">
+                  {mode === "image" ? "Choose an image, run recognition and check each rung against the original before you analyse."
+                    : stale ? "Analyse the current program to view findings and export results."
+                    : "Choose Analyse to see the diagram, findings, signal trace and simulator."}
                 </p>
+                {!text && mode === "text" && (
+                  <button type="button" className="inline-flex items-center gap-2 text-cyan-300 text-sm py-2" onClick={() => loadSample("faulty-demo")}>
+                    <Play size={15} aria-hidden /> Load the faulty demo
+                  </button>
+                )}
               </div>
             ) : (
               <Card
                 actions={
-                  ok ? (
+                  complete ? (
                     <>
                       <button type="button" onClick={exportReport} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300 hover:bg-slate-700" style={{ fontSize: "0.74rem" }}>
                         <FileDown size={13} aria-hidden /> Report (.md)
@@ -358,14 +417,15 @@ export function Analyzer() {
                 ) : (
                   <>
                     {analysis.parse.errors.length > 0 && (
-                      <p role="status" className="mb-3 p-2.5 rounded-lg bg-red-500/5 border border-red-500/25 text-red-300" style={{ fontSize: "0.75rem" }}>
-                        {analysis.parse.errors.length} rung{analysis.parse.errors.length > 1 ? "s" : ""} could not be parsed and {analysis.parse.errors.length > 1 ? "were" : "was"} left out. See the editor for details.
+                      <p role="alert" className="mb-3 p-2.5 rounded-lg bg-red-500/5 border border-red-500/25 text-red-300" style={{ fontSize: "0.75rem" }}>
+                        {analysis.parse.errors.length} rung{analysis.parse.errors.length > 1 ? "s" : ""} could not be parsed and {analysis.parse.errors.length > 1 ? "were" : "was"} left out. Fix these errors to enable corrections, simulation and exports.
                       </p>
                     )}
-                    <Tabs<ResultTab> label="Results" idPrefix="res" active={tab} onChange={setTab} tabs={tabs} />
+                    <Tabs<ResultTab> label="Results" idPrefix="res" active={tab} onChange={setTab}
+                      tabs={tabs.map((item) => ({ ...item, disabled: !complete && ["corrections", "st", "simulator", "ai"].includes(item.id) }))} />
                     <div className="mt-4">
                       <TabPanel id="overview" idPrefix="res" active={tab === "overview"}>
-                        <OverviewPanel analysis={analysis} />
+                        <OverviewPanel analysis={analysis} onFindings={() => setTab("faults")} />
                       </TabPanel>
                       <TabPanel id="ladder" idPrefix="res" active={tab === "ladder"}>
                         <div className="space-y-3">

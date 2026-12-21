@@ -13,7 +13,8 @@ export function mdEscape(text: string): string {
 
 /** A fenced code block whose fence is longer than any backtick run inside the content. */
 export function mdFence(content: string, lang = ""): string {
-  const longest = Math.max(0, ...[...content.matchAll(/`+/g)].map((m) => m[0].length));
+  let longest = 0;
+  for (const match of content.matchAll(/`+/g)) longest = Math.max(longest, match[0].length);
   const fence = "`".repeat(Math.max(3, longest + 1));
   return `${fence}${lang}\n${content}\n${fence}`;
 }
