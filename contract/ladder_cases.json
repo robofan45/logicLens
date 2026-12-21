@@ -603,6 +603,33 @@
       ]
     },
     {
+      "name": "quoted tag delimiters are literal",
+      "text": "MOV(\"A,B\",\"C]\");XIC(\"(go\")OTE(\")//;[\"); // note",
+      "ok": true,
+      "canonical": "MOV(\"A,B\",\"C]\");\n// note\nXIC(\"(go\")OTE(\")//;[\");"
+    },
+    {
+      "name": "error: unbalanced operand brackets",
+      "text": "XIC(Data[1)OTE(B);XIC(Data])OTE(C);END();",
+      "ok": false,
+      "errors": ["E_UNBALANCED", "E_UNBALANCED"],
+      "numbers": [2]
+    },
+    {
+      "name": "error: numeric literal overflow",
+      "text": "MOV(1e999,X);\nMOV(-1e309,Y);",
+      "ok": false,
+      "errors": ["E_SYNTAX", "E_SYNTAX"]
+    },
+    {
+      "name": "error: oversized rung labels and continuation",
+      "text": "9007199254740992: NOP();\n9007199254740991: NOP();NOP();\n5: END();",
+      "ok": false,
+      "errors": ["E_LIMIT", "E_LIMIT"],
+      "error_lines": [1, 2],
+      "numbers": [9007199254740991, 5]
+    },
+    {
       "name": "empty program",
       "text": "\n\n// only a comment\n",
       "ok": true,

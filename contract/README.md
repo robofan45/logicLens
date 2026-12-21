@@ -39,8 +39,9 @@ instr   := MNEMONIC '(' [operand (',' operand)*] ')'
 ```
 
 * Whitespace outside operands is insignificant. Mnemonics are case-insensitive and printed upper-case.
-* An operand is the trimmed text between separators. It may contain balanced `()` / `[]`
-  (array indexes such as `Data[3]`). Empty operands are errors.
+* An operand is the trimmed text between separators. Array indexes such as `Data[3]` need
+  balanced brackets. Delimiters inside double-quoted tags are literal characters.
+  Empty operands and numbers outside the finite double-precision range are errors.
 * Operand types: `unknown` (`?`, Rockwell's unassigned marker), `number` (decimal, `-1.5`, `2e3`,
   `16#FF`), `time` (IEC literal `T#5s`, `T#1m30s`, `TIME#250ms`, units d h m s ms, value in ms),
   otherwise `tag` (`I:1/0`, `B3:0/1`, `T4:0.DN`, `%I0.0`, `Local:1:I.Data.0`, `#Start`, `Motor.Run`).
@@ -95,7 +96,8 @@ in the same scan. Inputs are sampled once per scan.
 |---|---|
 | program text | 200 000 characters |
 | rungs | 2 000 |
-| rung text | 4 000 characters |
+| rung number (explicit or continued) | 9 007 199 254 740 991 |
+| rung text (input body and canonical text including final semicolon) | 4 000 characters |
 | instructions per rung | 256 |
 | branch nesting depth | 16 |
 | operands per instruction | 8 |

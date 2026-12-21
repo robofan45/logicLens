@@ -8,6 +8,7 @@ No dependencies beyond the standard library, so the backend and the ML tooling c
 """
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple, Union
@@ -18,6 +19,7 @@ __all__ = [
     "iter_instructions", "timer_preset_ms", "classify_operand", "time_literal_ms",
 ]
 
+_MAX_RUNG_NUMBER = 2**53 - 1  # Largest exact consecutive integer in the browser.
 LIMITS = {
     "program_chars": 200_000,
     "rungs": 2_000,
@@ -172,7 +174,8 @@ def classify_operand(raw: str) -> Optional[Operand]:
     if raw == "?":
         return Operand(raw, "unknown")
     if _NUM_RE.match(raw):
-        return Operand(raw, "number", float(raw))
+        value = float(raw)
+        return Operand(raw, "number", value) if math.isfinite(value) else None
     rm = _RADIX_RE.match(raw)
     if rm is None and _RADIX_PREFIX_RE.match(raw):
         return None  # looks like 16#.. / 2#.. but is not a valid radix literal
@@ -279,15 +282,23 @@ class _RungParser:
         parts: List[Tuple[str, int]] = []
         depth_p = 0
         depth_b = 0
+        quoted = False
         cur_start = self.i
         while True:
             c = self.peek()
             if c is None:
                 raise _RungError("E_UNBALANCED", "'(' is never closed", open_at)
+            if c == '"':
+                quoted = not quoted
+            if quoted:
+                self.i += 1
+                continue
             if c == "(":
                 depth_p += 1
             elif c == ")":
                 if depth_p == 0:
+                    if depth_b:
+                        raise _RungError("E_UNBALANCED", "'[' is never closed", self.i)
                     parts.append((self.s[cur_start:self.i], cur_start))
                     self.i += 1
                     break
@@ -295,7 +306,9 @@ class _RungParser:
             elif c == "[":
                 depth_b += 1
             elif c == "]":
-                depth_b = max(0, depth_b - 1)
+                if depth_b == 0:
+                    raise _RungError("E_UNBALANCED", "']' without a matching '['", self.i)
+                depth_b -= 1
             elif c == "," and depth_p == 0 and depth_b == 0:
                 parts.append((self.s[cur_start:self.i], cur_start))
                 cur_start = self.i + 1
@@ -319,16 +332,18 @@ class _RungParser:
 def _split_line(line: str) -> Tuple[str, Optional[str]]:
     """Split a line into code and inline comment ('//' outside parentheses)."""
     depth = 0
-    i = 0
-    while i < len(line):
-        c = line[i]
+    quoted = False
+    for i, c in enumerate(line):
+        if c == '"' and depth:
+            quoted = not quoted
+        if quoted:
+            continue
         if c == "(":
             depth += 1
         elif c == ")":
             depth = max(0, depth - 1)
         elif c == "/" and depth == 0 and line[i:i + 2] == "//":
             return line[:i], line[i + 2:].strip()
-        i += 1
     return line, None
 
 
@@ -336,9 +351,14 @@ def _segments(code: str, offset: int) -> List[Tuple[str, int]]:
     """Split code on ';' outside parentheses -> [(segment, start offset in line)]."""
     out = []
     depth = 0
+    quoted = False
     start = offset
     for i in range(offset, len(code)):
         c = code[i]
+        if c == '"' and depth:
+            quoted = not quoted
+        if quoted:
+            continue
         if c == "(":
             depth += 1
         elif c == ")":
@@ -362,6 +382,8 @@ def parse_rung_text(text: str, number: int = 0, comment: Optional[str] = None, l
         return None, ParseError(e.code, e.message, line, col_offset + e.offset + 1)
     rung = Rung(number=number, comment=comment, body=body, line=line)
     rung.text = print_rung(rung)
+    if len(rung.text) > LIMITS["rung_chars"]:
+        return None, ParseError("E_LIMIT", f"rung longer than {LIMITS['rung_chars']} characters", line, col_offset + 1)
     return rung, None
 
 
@@ -394,7 +416,13 @@ def parse_program(text: str) -> ParseResult:
         offset = 0
         m = _LABEL_RE.match(code)
         if m:
-            label_num = int(m.group(1))
+            # Check the browser's numeric range before Python's digit-limited int conversion.
+            value = float(m.group(1))
+            if value > _MAX_RUNG_NUMBER:
+                errors.append(ParseError("E_LIMIT", f"rung number exceeds {_MAX_RUNG_NUMBER}", line_no, 1))
+                pending = []
+                continue
+            label_num = int(value)
             offset = m.end()
         else:
             mb = _BARE_N_RE.match(code)
@@ -412,6 +440,10 @@ def parse_program(text: str) -> ParseResult:
                 errors.append(ParseError("E_LIMIT", f"more than {LIMITS['rungs']} rungs", line_no, 0))
                 return _finish(rungs, errors)
             number = label_num if (k == 0 and label_num is not None) else next_number
+            if number > _MAX_RUNG_NUMBER:
+                errors.append(ParseError("E_LIMIT", f"rung number exceeds {_MAX_RUNG_NUMBER}", line_no, 1))
+                pending = []
+                continue
             next_number = number + 1
             parts = pending if k == 0 else []
             if k == 0:

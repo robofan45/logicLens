@@ -101,6 +101,18 @@ def test_rung_length_limit():
     assert [e.code for e in res.errors] == ["E_LIMIT"]
 
 
+def test_alias_expansion_cannot_exceed_canonical_rung_limit() -> None:
+    text = f"S({'A' * 120})" * 32
+    assert len(text) < LIMITS["rung_chars"]
+    assert [e.code for e in parse_program(text).errors] == ["E_LIMIT"]
+
+
+def test_long_rung_labels_do_not_exceed_python_integer_conversion_limit() -> None:
+    result = parse_program("9" * 5000 + ": NOP();\n" + "0" * 5000 + "7: END();")
+    assert [e.code for e in result.errors] == ["E_LIMIT"]
+    assert [r.number for r in result.rungs] == [7]
+
+
 def test_non_string_input_does_not_raise():
     assert parse_program(None).errors[0].code == "E_SYNTAX"  # type: ignore[arg-type]
 
