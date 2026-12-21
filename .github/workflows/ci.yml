@@ -53,13 +53,12 @@ jobs:
           cache: pip
           cache-dependency-path: |
             backend/requirements*.txt
-            ml/requirements.txt
+            ml/requirements-test.txt
       - name: Install OCR, Redis, API and model evaluation dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y tesseract-ocr redis-server fonts-dejavu-core
-          grep -E '^(opencv-python-headless|PyYAML)==' ml/requirements.txt > "$RUNNER_TEMP/ml-test.txt"
-          python -m pip install -r backend/requirements-dev.txt -r "$RUNNER_TEMP/ml-test.txt"
+          python -m pip install -r ml/requirements-test.txt
           python -m pip check
       - run: python -m pytest -q contract/python
       - run: python -m pytest -q
@@ -85,6 +84,18 @@ jobs:
           curl -fsS http://127.0.0.1:8080/health | jq -e '.status == "ok"'
           curl -fsS http://127.0.0.1:8080/api/meta | jq -e '.limits.rate_limit_shared and .ocr and .engines.active'
           curl -fsS -F file=@samples/ladder_logic_program_PLC1.webp http://127.0.0.1:8080/api/analyze/parse | jq -e '(.rungs | length) == 3'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Check the production UI in Chromium
+        working-directory: web
+        run: |
+          npm ci
+          node node_modules/playwright-core/cli.js install --with-deps chromium --only-shell
+          npm run build:standalone
+          npm run test:browser
       - if: failure()
         run: docker compose logs --tail 100
       - if: always()

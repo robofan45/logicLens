@@ -3,9 +3,13 @@
   "private": true,
   "version": "2.0.0",
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "overrides": {
-    "@tailwindcss/oxide": { "tar": "8.1.12" }
+    "@tailwindcss/oxide": {
+      "tar": "8.1.12"
+    }
   },
   "scripts": {
     "dev": "node node_modules/vite/bin/vite.js",
@@ -14,6 +18,7 @@
     "preview": "node node_modules/vite/bin/vite.js preview",
     "typecheck": "node node_modules/typescript/bin/tsc --noEmit && node node_modules/typescript/bin/tsc --noEmit -p tsconfig.test.json",
     "test": "node node_modules/vitest/vitest.mjs run",
+    "test:browser": "node scripts/smoke.mjs",
     "test:unit": "node node_modules/vitest/vitest.mjs run tests/unit",
     "test:integration": "node node_modules/vitest/vitest.mjs run tests/integration",
     "coverage": "node node_modules/vitest/vitest.mjs run --coverage"
@@ -38,6 +43,7 @@
     "@vitest/coverage-v8": "4.1.12",
     "fast-check": "4.3.0",
     "jsdom": "26.1.0",
+    "playwright-core": "1.58.2",
     "tailwindcss": "4.1.12",
     "typescript": "5.6.3",
     "vite": "6.4.6",
