@@ -208,6 +208,8 @@ describe("ESTOP_IN_STANDARD_LOGIC and STOP_EXAMINED_WITH_XIO", () => {
     const f = find("[XIC(Start),XIC(Motor)]XIO(Stop_PB)OTE(Motor);", "STOP_EXAMINED_WITH_XIO")!;
     expect(f.severity).toBe("medium");
     expect(f.checklist).toBe("WRONG_CONTACT_TYPE");
+    expect(f.description).toContain("bit is 0");
+    expect(f.description).toContain("wiring and any upstream inversion are unknown");
   });
   it("needs a stop-like name, ignores internal addresses, and accepts XIC on stops", () => {
     expect(find("[XIC(Start),XIC(M)]XIO(I:1/2)OTE(M);", "STOP_EXAMINED_WITH_XIO")).toBeUndefined();

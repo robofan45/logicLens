@@ -98,10 +98,12 @@ export function ImagePanel({ platform, onRecognized }: Props) {
   }, [result]);
 
   const offline = backend.status === "offline";
+  const needsKey = backend.health?.auth === "api_key" && !backend.meta;
   const noEngine = backend.status === "online" && !visionEnabled(backend);
 
   return (
     <div className="space-y-3">
+      {needsKey && <p role="status" className="text-amber-200 text-sm">Enter a valid server API key in Analysis settings before uploading.</p>}
       {(offline || noEngine) && (
         <div role="status" className="flex items-start gap-2 p-3 rounded-lg bg-amber-500/5 border border-amber-500/25 text-amber-200/90" style={{ fontSize: "0.78rem" }}>
           <ServerOff size={15} className="mt-0.5 flex-shrink-0" aria-hidden />
@@ -150,7 +152,7 @@ export function ImagePanel({ platform, onRecognized }: Props) {
           <button
             type="button"
             onClick={recognise}
-            disabled={busy || offline || noEngine || backend.status === "checking"}
+            disabled={busy || offline || needsKey || noEngine || backend.status === "checking"}
             className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 disabled:cursor-not-allowed"
             style={{ fontWeight: 600, fontSize: "0.85rem" }}
           >

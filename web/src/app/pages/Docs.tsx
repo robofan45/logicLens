@@ -37,7 +37,7 @@ export function Docs() {
         <section id="start" className="scroll-mt-6">
           <h1 className="text-slate-100" style={{ fontSize: "1.35rem", fontWeight: 700 }}>LogicLens documentation</h1>
           <ol className="mt-3 list-decimal ml-5 space-y-1.5">
-            <li>Open the <Link to="/analyzer" className="text-cyan-300 hover:underline">Analyzer</Link>.</li>
+            <li>Open the <Link to="/analyzer" className="text-cyan-300 underline underline-offset-2">Analyzer</Link>.</li>
             <li>Paste rungs as text (copy a rung in Studio 5000 or RSLogix and paste: the clipboard holds neutral text), or switch to <em>Image</em> and upload a screenshot.</li>
             <li>Check the recognised text, including any unread operands marked <code className={code}>?</code>. The image model is experimental.</li>
             <li>Pick the PLC platform (it tunes address-style rules) and press <strong>Analyse</strong> (or <kbd className={code}>Ctrl</kbd>+<kbd className={code}>Enter</kbd>).</li>
@@ -54,14 +54,14 @@ export function Docs() {
             Operands may be tags (<code className={code}>I:1/0</code>, <code className={code}>%I0.0</code>, <code className={code}>Local:1:I.Data.0</code>, <code className={code}>"Motor Start"</code>),
             numbers (<code className={code}>16#FF</code>), IEC times (<code className={code}>T#5s</code>) or <code className={code}>?</code> for an unread operand.
           </p>
-          <pre className="mt-3 p-3 rounded-xl bg-slate-900 border border-slate-800 overflow-x-auto text-slate-200" style={{ fontSize: "0.76rem", fontFamily: "'Fira Code', monospace" }}>
+          <pre tabIndex={0} className="mt-3 p-3 rounded-xl bg-slate-900 border border-slate-800 overflow-x-auto text-slate-200" style={{ fontSize: "0.76rem", fontFamily: "'Fira Code', monospace" }}>
 {`// Motor M-101 start/stop (Stop_PB wired NC)
 XIC(Stop_PB)[XIC(Start_PB),XIC(Motor_Run)]OTE(Motor_Run);
 XIC(Motor_Run)TON(Run_Timer,5000,0);          // Logix timer: preset ms, accum
 XIC(I:1/0)TON(T4:0,0.01,500,0);               // SLC timer: base s, preset, accum
 NO(Start)TON(T1,T#5s);                        // IEC aliases`}
           </pre>
-          <div className="mt-4 overflow-x-auto rounded-xl border border-slate-700">
+          <div tabIndex={0} className="mt-4 overflow-x-auto rounded-xl border border-slate-700">
             <table className="w-full" style={{ fontSize: "0.76rem" }}>
               <caption className="sr-only">Supported instructions</caption>
               <thead>

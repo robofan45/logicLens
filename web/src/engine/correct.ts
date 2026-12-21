@@ -154,7 +154,8 @@ export function suggestCorrections(rungs: Rung[], faults: FaultReport | Finding[
           autoApplicable: true,
           verification: [
             `${target} energizes when any of the original rung conditions is true.`,
-            `No other logic relied on the old last-rung-wins behaviour (a one-scan pulse of ${target}).`,
+            "Verify that every branch includes the required permissives and that the change preserves the intended priority.",
+            `Check every intervening read of ${target} before removing an earlier write.`,
           ],
           ops: [...idxs.slice(0, -1).map((i) => ({ op: "delete" as const, rungIndex: i })), { op: "replace", rungIndex: last, body: merged }],
         });
@@ -256,9 +257,9 @@ export function suggestCorrections(rungs: Rung[], faults: FaultReport | Finding[
           return { op: "replace", rungIndex: i, body: printSeq(body) };
         });
         addPatch(f, {
-          description: `Examine ${tag} with XIC (only correct once the device is wired normally-closed).`,
+          description: `Consider XIC(${tag}) only if the intended permissive is true when this bit is 1.`,
           autoApplicable: false,
-          verification: [`${tag} is wired NC in the field (bit = 1 when healthy).`, `Pressing ${tag} or breaking its wire stops the equipment.`],
+          verification: [`Verify whether ${tag} is wired NC and confirm the documented bit mapping, including any inversion.`, "Verify the intended response to each input state and fault condition in the approved test environment."],
           ops,
         });
         break;
@@ -301,12 +302,14 @@ export function suggestCorrections(rungs: Rung[], faults: FaultReport | Finding[
 }
 
 interface Draft {
+  number?: number;
   body: string;
   comment: string | null;
 }
 
 function applyOps(rungs: Rung[], ops: EditOp[]): Draft[] {
-  const drafts: (Draft | null)[] = rungs.map((r) => ({ body: r.text.replace(/;$/, ""), comment: r.comment }));
+  const numbered = rungs.some((rung, index) => rung.number !== index);
+  const drafts: (Draft | null)[] = rungs.map((r) => ({ number: numbered ? r.number : undefined, body: r.text.replace(/;$/, ""), comment: r.comment }));
   const inserts = new Map<number, Draft[]>();
   for (const o of ops) {
     if (o.op === "replace" && drafts[o.rungIndex]) {
@@ -317,9 +320,19 @@ function applyOps(rungs: Rung[], ops: EditOp[]): Draft[] {
     }
   }
   const out: Draft[] = [];
+  const reserved = new Set(rungs.map(rung => rung.number));
+  let nextUnused = 0;
   drafts.forEach((d, i) => {
     if (d) out.push(d);
-    out.push(...(inserts.get(i) ?? []));
+    for (const inserted of inserts.get(i) ?? []) {
+      if (numbered) {
+        const adjacent = rungs[i].number + 1;
+        while (reserved.has(nextUnused)) nextUnused++;
+        inserted.number = Number.isSafeInteger(adjacent) && !reserved.has(adjacent) ? adjacent : nextUnused;
+        reserved.add(inserted.number);
+      }
+      out.push(inserted);
+    }
   });
   return out;
 }
@@ -344,7 +357,7 @@ export function applyPatches(rungs: Rung[], patches: Patch[]): Applied {
   const lines: string[] = [];
   for (const d of drafts) {
     if (d.comment) for (const c of d.comment.split("\n")) lines.push(`// ${c}`);
-    lines.push(`${d.body};`);
+    lines.push(`${d.number === undefined ? "" : `${d.number}: `}${d.body};`);
   }
   const text = lines.join("\n");
   return { text, parse: parseProgram(text) };

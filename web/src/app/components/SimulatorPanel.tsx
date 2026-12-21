@@ -206,7 +206,7 @@ export function SimulatorPanel({ rungs }: { rungs: Rung[] }) {
               const c = inst.kind === "counter" ? sim.counter(inst.display) : undefined;
               const pre = t?.PRE ?? c?.PRE ?? 0;
               const acc = t?.ACC ?? c?.ACC ?? 0;
-              const pct = pre > 0 ? Math.min(100, (acc / pre) * 100) : 0;
+              const pct = pre > 0 ? Math.max(0, Math.min(100, (acc / pre) * 100)) : 0;
               const dn = t?.DN ?? c?.DN ?? false;
               return (
                 <li key={inst.key} style={{ fontSize: "0.72rem" }}>
@@ -214,7 +214,7 @@ export function SimulatorPanel({ rungs }: { rungs: Rung[] }) {
                     <span className="font-mono text-slate-300 truncate">{inst.display} <span className="text-slate-600">{inst.mnemonics.join("/")}</span></span>
                     <span className={dn ? "text-emerald-300" : "text-slate-500"}>{dn ? "DN" : t?.TT ? "TT" : t?.EN ? "EN" : "—"}</span>
                   </div>
-                  <div className="h-1.5 mt-1 rounded-full bg-slate-800 overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={pre} aria-valuenow={acc} aria-label={`${inst.display} accumulated`}>
+                  <div className="h-1.5 mt-1 rounded-full bg-slate-800 overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-valuetext={`Accumulated ${acc}, preset ${pre}`} aria-label={`${inst.display} accumulated`}>
                     <div className="h-full bg-cyan-500" style={{ width: `${pct}%` }} />
                   </div>
                   <p className="text-slate-500 font-mono" style={{ fontSize: "0.66rem" }}>

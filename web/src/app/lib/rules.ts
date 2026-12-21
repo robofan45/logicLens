@@ -27,7 +27,7 @@ export const RULE_DOCS: Record<RuleId, RuleDoc> = {
   MISSING_SEAL_IN: { title: "Missing seal-in", basis: "heuristic", what: "A momentary start button drives an OTE with no holding contact or latch (judged from tag names)." },
   MISSING_INTERLOCK: { title: "Missing interlock", basis: "heuristic", what: "An actuator-looking output (motor, pump, valve, heater...) with no stop or permissive in its condition." },
   ESTOP_IN_STANDARD_LOGIC: { title: "E-stop in standard logic", basis: "heuristic", what: "An emergency stop appears in standard PLC logic. It must be a hard-wired or safety-rated function (ISO 13850, IEC 60204-1, ISO 13849-1 / IEC 62061); the PLC should only monitor it." },
-  STOP_EXAMINED_WITH_XIO: { title: "Stop examined with XIO", basis: "heuristic", what: "Fail-safe practice wires stops NC and examines them with XIC, so a broken wire stops the machine. XIO means NO wiring." },
+  STOP_EXAMINED_WITH_XIO: { title: "Stop examined with XIO", basis: "heuristic", what: "XIO tests for a clear bit. Check whether the tag represents a stop request or a permissive and verify its input mapping." },
   REDUNDANT_CONTACT: { title: "Redundant contact", basis: "rule", what: "The same contact twice on one path, or identical parallel legs." },
   SCAN_ORDER_DELAY: { title: "Scan-order delay", basis: "rule", what: "An internal bit is read before the rung that writes it, so it lags one scan." },
   UNUSED_INTERNAL: { title: "Unused internal bit", basis: "rule", what: "An internal bit that is written but never read." },

@@ -35,6 +35,14 @@ describe("suggestCorrections", () => {
     expect(patch("DUPLICATE_OUTPUT")).toBeUndefined();
   });
 
+  it("preserves custom rung numbers and assigns unused numbers to inserted resets", () => {
+    const { p, patch } = fix("10: XIC(A)OTL(Alarm);\n30: XIC(B)XIC(B)OTE(Lamp);");
+    const applied = applyPatches(p.rungs, [patch("LATCH_WITHOUT_UNLATCH")!, patch("REDUNDANT_CONTACT")!]);
+    expect(applied.parse.ok).toBe(true);
+    expect(applied.parse.rungs.map(rung => rung.number)).toEqual([10, 11, 30]);
+    expect(applied.parse.rungs[2].text).toBe("XIC(B)OTE(Lamp);");
+  });
+
   it("merges duplicate coils into one OR rung and deletes the others", () => {
     const { p, patch } = fix("XIC(A)XIO(B)OTE(Lamp);\nXIC(C)OTE(Horn);\n[XIC(D),XIC(E)]OTE(Lamp);");
     const m = patch("DUPLICATE_OUTPUT")!;

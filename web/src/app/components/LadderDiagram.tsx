@@ -153,6 +153,7 @@ function drawInstr(ctx: Ctx, ins: Instr, x: number, y: number, size: Size) {
   const selected = selectedId === ins.id;
   const color = symOn ? COLORS.on : COLORS.text;
   const parts: ReactNode[] = [];
+  const visible: string[] = [];
   const cx = x + size.w / 2;
   const tag = ins.operands[0]?.raw ?? "";
   let k = 0;
@@ -172,8 +173,10 @@ function drawInstr(ctx: Ctx, ins: Instr, x: number, y: number, size: Size) {
     parts.push(<line key={k++} x1={cx + 9} y1={wy - 12} x2={cx + 9} y2={wy + 12} stroke={color} strokeWidth={2} />);
     if (ins.mnemonic === "XIO") parts.push(<line key={k++} x1={cx - 6} y1={wy + 9} x2={cx + 6} y2={wy - 9} stroke={color} strokeWidth={1.75} />);
     if (ins.mnemonic === "P" || ins.mnemonic === "N" || ins.mnemonic === "LBL") {
-      parts.push(<text key={k++} x={cx} y={wy + 4} textAnchor="middle" fontSize={ins.mnemonic === "LBL" ? 8 : 11} fill={color} fontFamily="Fira Code, monospace">{ins.mnemonic}</text>);
+      visible.push(ins.mnemonic);
+      parts.push(<text key={k++} x={cx} y={wy + 4} textAnchor="middle" fontSize={ins.mnemonic === "LBL" ? 8 : 11} fill={color} fontFamily="Fira Code, monospace">{ins.mnemonic}{" "}</text>);
     }
+    visible.push(short(tag));
     parts.push(<text key={k++} x={cx} y={y + 12} textAnchor="middle" fontSize={10.5} fill={COLORS.text} fontFamily="Fira Code, monospace">{short(tag)}</text>);
   } else if (COILS.has(ins.mnemonic)) {
     wire(ctx, x, wy, cx - 11, wy, inOn);
@@ -181,10 +184,13 @@ function drawInstr(ctx: Ctx, ins: Instr, x: number, y: number, size: Size) {
     parts.push(<path key={k++} d={`M ${cx - 6} ${wy - 12} Q ${cx - 15} ${wy} ${cx - 6} ${wy + 12}`} fill="none" stroke={color} strokeWidth={2} />);
     parts.push(<path key={k++} d={`M ${cx + 6} ${wy - 12} Q ${cx + 15} ${wy} ${cx + 6} ${wy + 12}`} fill="none" stroke={color} strokeWidth={2} />);
     const mark = COIL_MARK[ins.mnemonic];
-    if (mark) parts.push(<text key={k++} x={cx} y={wy + 3.5} textAnchor="middle" fontSize={mark.length > 1 ? 7.5 : 11} fill={color} fontFamily="Fira Code, monospace">{mark}</text>);
+    if (mark) visible.push(mark);
+    if (tag) visible.push(short(tag));
+    if (mark) parts.push(<text key={k++} x={cx} y={wy + 3.5} textAnchor="middle" fontSize={mark.length > 1 ? 7.5 : 11} fill={color} fontFamily="Fira Code, monospace">{mark}{" "}</text>);
     if (tag) parts.push(<text key={k++} x={cx} y={y + 12} textAnchor="middle" fontSize={10.5} fill={COLORS.text} fontFamily="Fira Code, monospace">{short(tag)}</text>);
   } else {
     const labels = operandLabels(ins);
+    visible.push(ins.mnemonic);
     const bh = boxHeight(ins);
     const top = wy - 12;
     const bx = x + 8;
@@ -192,12 +198,13 @@ function drawInstr(ctx: Ctx, ins: Instr, x: number, y: number, size: Size) {
     wire(ctx, x, wy, bx, wy, inOn);
     wire(ctx, bx + bw, wy, x + size.w, wy, outOn);
     parts.push(<rect key={k++} x={bx} y={top} width={bw} height={bh} rx={3} fill={COLORS.box} stroke={symOn ? COLORS.on : COLORS.dim} strokeWidth={1.5} />);
-    parts.push(<text key={k++} x={bx + 6} y={top + 12} fontSize={10.5} fontWeight={700} fill={symOn ? COLORS.on : "#e2e8f0"} fontFamily="Fira Code, monospace">{ins.mnemonic}</text>);
+    parts.push(<text key={k++} x={bx + 6} y={top + 12} fontSize={10.5} fontWeight={700} fill={symOn ? COLORS.on : "#e2e8f0"} fontFamily="Fira Code, monospace">{ins.mnemonic}{" "}</text>);
     labels.forEach((label, i) => {
       const value = ins.operands[i]?.raw ?? "";
+      visible.push(label, short(value, 11));
       const ly = top + 18 + (i + 1) * LINE_H - 3;
-      parts.push(<text key={k++} x={bx + 6} y={ly} fontSize={8.5} fill={COLORS.dim} fontFamily="Inter, sans-serif">{label}</text>);
-      parts.push(<text key={k++} x={bx + bw - 6} y={ly} textAnchor="end" fontSize={9.5} fill={COLORS.text} fontFamily="Fira Code, monospace">{short(value, 11)}</text>);
+      parts.push(<text key={k++} x={bx + 6} y={ly} fontSize={8.5} fill={COLORS.dim} fontFamily="Inter, sans-serif">{label}{" "}</text>);
+      parts.push(<text key={k++} x={bx + bw - 6} y={ly} textAnchor="end" fontSize={9.5} fill={COLORS.text} fontFamily="Fira Code, monospace">{short(value, 11)}{" "}</text>);
     });
   }
 
@@ -209,13 +216,13 @@ function drawInstr(ctx: Ctx, ins: Instr, x: number, y: number, size: Size) {
       data-instr={ins.id}
       role={interactive ? "button" : undefined}
       tabIndex={interactive ? 0 : undefined}
-      aria-label={interactive ? label : undefined}
+      aria-label={interactive ? `${visible.join(" ")} · ${label}` : undefined}
       aria-pressed={interactive ? selected : undefined}
       style={interactive ? { cursor: "pointer" } : undefined}
       onClick={interactive ? () => onSelect?.(ins.id) : undefined}
       onKeyDown={interactive ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect?.(ins.id); } } : undefined}
     >
-      <title>{label}</title>
+      {!interactive && <title>{label}</title>}
       <rect x={x} y={y} width={size.w} height={size.h} fill="transparent" />
       {parts}
     </g>,
@@ -335,7 +342,7 @@ function LadderDiagramImpl(props: LadderDiagramProps) {
   }
   const height = Math.max(y, 80);
   return (
-    <div ref={wrapRef} className="overflow-x-auto">
+    <div ref={wrapRef} className="overflow-x-auto" tabIndex={0} role="region" aria-label="Ladder diagram viewport">
       <svg
         width={width}
         height={height}

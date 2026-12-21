@@ -254,7 +254,7 @@ function Workbench({ params }: { params: URLSearchParams }) {
             type="button"
             onClick={() => setShowSettings((s) => !s)}
             aria-expanded={showSettings}
-            aria-controls="analysis-settings"
+            aria-controls={showSettings ? "analysis-settings" : undefined}
             className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-300 hover:bg-slate-700"
             style={{ fontSize: "0.8rem" }}
           >
@@ -273,10 +273,10 @@ function Workbench({ params }: { params: URLSearchParams }) {
                 <span className="text-slate-400 block mb-1.5">Context for the AI (optional)</span>
                 <input value={context} maxLength={4000} onChange={(e) => setContext(e.target.value)} placeholder="e.g. conveyor sorting line, area 3" className="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500" />
               </label>
-              <label className="block" style={{ fontSize: "0.75rem" }}>
-                <span className="text-slate-400 flex items-center gap-1.5 mb-1.5"><KeyRound size={12} aria-hidden /> Server API key (if required)</span>
+              <div className="block" style={{ fontSize: "0.75rem" }}>
+                <label htmlFor="server-key" className="text-xs text-slate-400 flex items-center gap-1.5 mb-1.5"><KeyRound size={12} aria-hidden /> Server API key (if required)</label>
                 <span className="flex gap-2">
-                  <input type="password" value={keyDraft} onChange={(e) => setKeyDraft(e.target.value)} autoComplete="off" className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 focus:outline-none focus:border-cyan-500" />
+                  <input id="server-key" type="password" value={keyDraft} onChange={(e) => { setKeyDraft(e.target.value); setKeyStatus(""); }} autoComplete="off" className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 focus:outline-none focus:border-cyan-500" />
                   <button type="button" onClick={async () => {
                     if (!apiKey.set(keyDraft)) {
                       setKeyStatus("Unable to save the key. Allow session storage and try again.");
@@ -286,8 +286,11 @@ function Workbench({ params }: { params: URLSearchParams }) {
                     setKeyStatus(keyDraft.trim() ? "Saved for this tab." : "Key removed.");
                   }} className="px-3 py-2 rounded-lg bg-slate-700 text-slate-200">Save</button>
                 </span>
-                <span className="text-slate-600 block mt-1">{keyStatus || "Kept for this browser tab only."}</span>
-              </label>
+                <span role="status" className="text-slate-400 block mt-1">
+                  {backend.health?.auth === "api_key" && !backend.meta && !keyStatus.startsWith("Unable")
+                    ? "Enter a valid key to use server features." : keyStatus || "Kept for this browser tab only."}
+                </span>
+              </div>
               <div style={{ fontSize: "0.75rem" }}>
                 <span className="text-slate-400 block mb-1.5">Server</span>
                 <p className="text-slate-300">
@@ -375,6 +378,12 @@ function Workbench({ params }: { params: URLSearchParams }) {
                 onClick={() => document.getElementById("llt-editor")?.focus()}>
                 Back to editor
               </button>
+            )}
+            {analysis && !stale && mode === "text" && (
+              <details className="lg:hidden mb-3 text-slate-300 rounded-lg border border-slate-700 px-3 py-2">
+                <summary className="cursor-pointer text-sm">Analysis pipeline</summary>
+                <div className="mt-3"><PipelineStepper stages={stages} /></div>
+              </details>
             )}
             {saveNote && <p className="lg:hidden text-xs text-amber-200 mb-3" role="status">{saveNote}</p>}
             {!analysis || stale || mode === "image" ? (

@@ -23,7 +23,8 @@ function offsetOf(text: string, line: number, col: number): number {
 
 export function ProgramEditor({ value, onChange, errors, onSubmit, onLoadSample, disabled }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
-  const tooLong = value.length > LIMITS.program_chars;
+  const chars = [...value].length;
+  const tooLong = chars > LIMITS.program_chars;
 
   const jumpTo = (e: ParseError) => {
     const ta = ref.current;
@@ -78,7 +79,7 @@ export function ProgramEditor({ value, onChange, errors, onSubmit, onLoadSample,
       <p id="llt-help" className="text-slate-500" style={{ fontSize: "0.72rem" }}>
         Paste rungs copied from Studio 5000 / RSLogix (neutral text) or type IEC aliases (NO, NC, COIL, SET, RESET).{" "}
         <kbd className="px-1 rounded bg-slate-800 border border-slate-700">Ctrl</kbd>+<kbd className="px-1 rounded bg-slate-800 border border-slate-700">Enter</kbd> analyses.
-        <span className={tooLong ? "text-red-400 ml-2" : "ml-2"}>{value.length.toLocaleString()} / {LIMITS.program_chars.toLocaleString()} chars</span>
+        <span className={tooLong ? "text-red-400 ml-2" : "ml-2"}>{chars.toLocaleString()} / {LIMITS.program_chars.toLocaleString()} chars</span>
       </p>
       <div id="llt-errors" aria-live="polite">
         {errors.length > 0 && (

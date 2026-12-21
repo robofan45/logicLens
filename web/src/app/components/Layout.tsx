@@ -17,7 +17,7 @@ function ServerStatus({ collapsed }: { collapsed: boolean }) {
   const color = b.status === "online" ? "bg-emerald-400" : b.status === "offline" ? "bg-slate-500" : "bg-amber-400";
   const text =
     b.status === "online"
-      ? `Server online${b.meta ? ` · vision ${b.meta.engines.active ? "on" : "off"} · AI ${b.meta.llm.enabled ? "on" : "off"}` : ""}`
+      ? `Server online${b.meta ? ` · vision ${b.meta.engines.active ? "on" : "off"} · AI ${b.meta.llm.enabled ? "on" : "off"}` : b.health?.auth === "api_key" ? " · API key required" : ""}`
       : b.status === "offline"
         ? STANDALONE ? "Standalone copy · text analysis only" : "Server offline · local analysis only"
         : "Checking server…";

@@ -190,6 +190,23 @@ describe("analyzer", () => {
 describe("image recognition", () => {
   const file = () => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "plc.png", { type: "image/png" });
 
+  it("requires a valid server key before enabling a protected image upload", async () => {
+    mockFetch({
+      "/health": { body: { ...HEALTH, auth: "api_key" } },
+      "/api/meta": (options) => (options?.headers as Record<string, string>)["X-API-Key"] === "test-key-for-api"
+        ? { body: META } : { status: 401, body: {} },
+    });
+    renderAt("/analyzer?input=image");
+    await screen.findByText(/Enter a valid server API key/);
+    await userEvent.upload(document.querySelector('input[type="file"]') as HTMLInputElement, file());
+    const recognise = await screen.findByRole("button", { name: /Recognise ladder logic/ });
+    expect(recognise.hasAttribute("disabled")).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "Analysis settings" }));
+    fireEvent.change(screen.getByLabelText(/Server API key/), { target: { value: "test-key-for-api" } });
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(recognise.hasAttribute("disabled")).toBe(false));
+  });
+
   it("uploads, shows the recognised rungs, and analyses them after review", async () => {
     const { calls } = mockFetch({
       "/health": { body: HEALTH },

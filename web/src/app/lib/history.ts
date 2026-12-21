@@ -26,7 +26,7 @@ const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0
 function sanitize(x: unknown): HistoryEntry | null {
   if (!isObj(x)) return null;
   if (typeof x.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(x.id)) return null;
-  if (typeof x.text !== "string" || x.text.length > HISTORY_LIMITS.textChars) return null;
+  if (typeof x.text !== "string" || (x.text.length > HISTORY_LIMITS.textChars && [...x.text].length > HISTORY_LIMITS.textChars)) return null;
   const created = typeof x.createdAt === "string" && !Number.isNaN(Date.parse(x.createdAt)) ? x.createdAt : null;
   if (!created) return null;
   const counts = isObj(x.counts) ? x.counts : {};
