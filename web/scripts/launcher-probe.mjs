@@ -12,7 +12,7 @@ function isLogicLens(body) {
   if (what === "web") return body.includes("LogicLens");
   try {
     const j = JSON.parse(body);
-    return !!j && typeof j.status === "string" && typeof j.version === "string";
+    return j?.status === "ok" && typeof j.version === "string" && ["open", "api_key"].includes(j.auth);
   } catch {
     return false;
   }
@@ -20,7 +20,7 @@ function isLogicLens(body) {
 
 try {
   const res = await fetch(url, { signal: AbortSignal.timeout(3000), redirect: "manual" });
-  process.exit(isLogicLens(await res.text()) ? 0 : 2);
+  process.exit(res.ok && isLogicLens(await res.text()) ? 0 : 2);
 } catch (e) {
   // Refused connection: free port. A timeout means something is listening but not answering.
   process.exit(e && e.name === "TimeoutError" ? 2 : 1);

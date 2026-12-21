@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 # LogicLens API. Build context: backend/ (the contract parser and classes are vendored in app/vendor).
 #   docker build -t logiclens-backend backend/
-# Base image pinned by digest (python:3.12-slim = 3.12.16 on Debian 13, Oct 2026); bump it deliberately.
-ARG PYTHON_IMAGE=python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159
+# Pinned multi-platform base image.
+ARG PYTHON_IMAGE=python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
 
 # ---- build stage: wheels only, into a virtualenv that is copied as a whole --------------------
 FROM ${PYTHON_IMAGE} AS build

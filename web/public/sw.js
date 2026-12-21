@@ -1,40 +1,28 @@
-// LogicLens service worker: offline app shell. API calls (/api, /health) are never cached:
-// recognition and AI need the live server, and responses can contain user programs.
-const CACHE = "logiclens-shell-v2";
-const SHELL = ["/", "/analyzer", "/history", "/docs", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png"];
+// Vite embeds the exact production files and a build-specific cache name here.
+const CACHE = "logiclens-shell-__BUILD__";
+const SHELL = ["/", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png", /* BUILD_ASSETS */];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()),
-  );
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((key) => key.startsWith("logiclens-shell-") && key !== CACHE)
+      .map((key) => caches.delete(key)));
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener("fetch", (event) => {
-  const req = event.request;
-  const url = new URL(req.url);
-  if (req.method !== "GET" || url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/") || url.pathname === "/health") return;
-  if (req.mode === "navigate") {
-    // network first for pages, fall back to the cached shell when offline
-    event.respondWith(fetch(req).catch(() => caches.match("/analyzer").then((r) => r || caches.match("/"))));
-    return;
+  const { request } = event;
+  const url = new URL(request.url);
+  if (request.method !== "GET" || url.origin !== self.location.origin) return;
+  if (url.pathname === "/health" || url.pathname === "/api" || url.pathname.startsWith("/api/")) return;
+  if (request.mode === "navigate") {
+    event.respondWith(fetch(request).catch(() => caches.match("/", { cacheName: CACHE })));
+  } else if (SHELL.includes(url.pathname)) {
+    event.respondWith(caches.match(url.pathname, { cacheName: CACHE }).then((hit) => hit || fetch(request)));
   }
-  // hashed build assets: cache first, then network (and remember)
-  event.respondWith(
-    caches.match(req).then(
-      (hit) =>
-        hit ||
-        fetch(req).then((res) => {
-          if (res.ok && url.pathname.startsWith("/assets/")) {
-            const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put(req, copy));
-          }
-          return res;
-        }),
-    ),
-  );
 });

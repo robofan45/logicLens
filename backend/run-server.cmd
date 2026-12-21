@@ -18,20 +18,23 @@ echo Creating the Python environment - first start only...
 if errorlevel 1 goto venv_failed
 
 :venv_ok
-if exist ".venv\installed-v2.txt" goto deps_ok
+if not exist ".venv\installed-v2.txt" goto install_deps
+fc /b "requirements.txt" ".venv\installed-v2.txt" >nul 2>nul
+if not errorlevel 1 goto deps_ok
+:install_deps
 echo.
 echo Installing the API's Python packages - first start only.
 echo This downloads about 45 MB and takes 2 to 5 minutes. Please leave this window open.
 echo.
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -r requirements.txt
 if errorlevel 1 goto pip_failed
-echo installed> ".venv\installed-v2.txt"
+copy /y "requirements.txt" ".venv\installed-v2.txt" >nul
 echo.
 echo Packages installed.
 
 :deps_ok
-set "LOGICLENS_YOLO_ONNX=%~dp0..\ml\models\logiclens-yolov8n.onnx"
-set "LOGICLENS_ENGINE=auto"
+if not defined LOGICLENS_YOLO_ONNX set "LOGICLENS_YOLO_ONNX=%~dp0..\ml\models\logiclens-yolov8n.onnx"
+if not defined LOGICLENS_ENGINE set "LOGICLENS_ENGINE=auto"
 set "TESS="
 where tesseract >nul 2>nul
 if not errorlevel 1 set "TESS=tesseract"
@@ -54,7 +57,7 @@ echo Starting the LogicLens API on http://localhost:8000 - keep this window open
 goto end
 
 :no_python
-echo Python 3.11 to 3.13 was not found.
+echo Python 3.12 or 3.13 was not found.
 echo Install Python 3.12 from https://www.python.org - tick "Add python.exe to PATH" -
 echo then run Start-LogicLens.cmd again.
 goto end
@@ -70,9 +73,9 @@ goto end
 
 :find_python
 set "PY="
-for %%V in (3.13 3.12 3.11) do call :try_py %%V
+for %%V in (3.13 3.12) do call :try_py %%V
 if defined PY goto :eof
-python -c "import sys; raise SystemExit(0 if (3, 11) <= sys.version_info[:2] <= (3, 13) else 1)" >nul 2>nul
+python -c "import sys; raise SystemExit(0 if (3, 12) <= sys.version_info[:2] <= (3, 13) else 1)" >nul 2>nul
 if not errorlevel 1 set "PY=python"
 goto :eof
 

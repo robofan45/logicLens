@@ -30,6 +30,10 @@ services:
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
+    healthcheck:
+      interval: 5s
+      timeout: 4s
+      retries: 10
     depends_on:
       redis:
         condition: service_healthy
@@ -39,7 +43,8 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:7.4-alpine
+    user: redis
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     # Rate-limit counters only: no persistence, bounded memory, not published on the host.
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb",
               "--maxmemory-policy", "volatile-ttl"]
@@ -65,9 +70,13 @@ services:
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
+    healthcheck:
+      interval: 5s
+      timeout: 4s
+      retries: 10
     depends_on:
       backend:
-        condition: service_started
+        condition: service_healthy
     networks:
       default:
         ipv4_address: 172.28.0.10

@@ -14,6 +14,9 @@ export default defineConfig({
   test: {
     include: ["tests/**/*.test.{ts,tsx}"],
     environment: "node",
+    // Keep Node's native storage globals from shadowing jsdom's browser storage.
+    execArgv: process.allowedNodeEnvironmentFlags.has("--no-experimental-webstorage")
+      ? ["--no-experimental-webstorage"] : [],
     restoreMocks: true,
     testTimeout: 60_000,
     coverage: {

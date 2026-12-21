@@ -1,5 +1,6 @@
 import { defineConfig, type Plugin } from 'vite'
-import path from 'path'
+import { createHash } from 'node:crypto'
+import path from 'node:path'
 import fs from 'fs'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
@@ -28,10 +29,31 @@ function standaloneHtml(): Plugin {
   }
 }
 
+// Precache the initial JS, CSS and fonts even on the first visit.
+function offlineShell(): Plugin {
+  return {
+    name: 'logiclens-offline-shell',
+    apply: 'build',
+    writeBundle(options, bundle) {
+      const dir = options.dir!
+      const file = path.join(dir, 'sw.js')
+      const assets = Object.keys(bundle).filter(name => name.startsWith('assets/')).sort()
+      const hash = createHash('sha256')
+      for (const name of [...fs.readdirSync('public').sort(), 'index.html', ...assets]) {
+        hash.update(name).update(fs.readFileSync(path.join(dir, name)))
+      }
+      const worker = fs.readFileSync(file, 'utf8')
+        .replace('__BUILD__', hash.digest('hex').slice(0, 16))
+        .replace('/* BUILD_ASSETS */', assets.map(name => JSON.stringify('/' + name)).join(', '))
+      fs.writeFileSync(file, worker)
+    },
+  }
+}
+
 export default defineConfig(({ mode }) => {
   const standalone = mode === 'standalone'
   return {
-    plugins: [react(), tailwindcss(), ...(standalone ? [viteSingleFile(), standaloneHtml()] : [])],
+    plugins: [react(), tailwindcss(), ...(standalone ? [viteSingleFile(), standaloneHtml()] : [offlineShell()])],
     base: standalone ? './' : '/',
     define: standalone ? { 'import.meta.env.VITE_STANDALONE': JSON.stringify('1') } : {},
     resolve: {
