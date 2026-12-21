@@ -80,8 +80,14 @@ export function History() {
                 )}
               </div>
               <div className="text-right">
-                <p className={GRADE[e.grade] ?? "text-slate-300"} style={{ fontSize: "1.3rem", fontWeight: 800 }}>{e.riskScore}</p>
-                <p className="text-slate-500" style={{ fontSize: "0.68rem" }}>{e.grade || "risk"}</p>
+                {e.riskScore === null ? (
+                  <p className="text-amber-300 text-sm font-semibold">Incomplete</p>
+                ) : (
+                  <>
+                    <p className={GRADE[e.grade] ?? "text-slate-300"} style={{ fontSize: "1.3rem", fontWeight: 800 }}>{e.riskScore}</p>
+                    <p className="text-slate-500" style={{ fontSize: "0.68rem" }}>{e.grade || "risk"}</p>
+                  </>
+                )}
                 <div className="mt-1.5 flex gap-1 justify-end">
                   {SEVERITY_ORDER.map((s) => e.counts[s] > 0 && (
                     <span key={s} className={`px-1.5 rounded border ${SEVERITY_STYLE[s]}`} style={{ fontSize: "0.62rem" }} title={`${e.counts[s]} ${s}`}>{e.counts[s]}</span>

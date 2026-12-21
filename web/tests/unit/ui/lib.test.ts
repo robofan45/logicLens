@@ -20,6 +20,7 @@ const entry = (over: Partial<HistoryEntry> = {}): HistoryEntry => ({
   source: "text",
   text: "XIC(A)OTE(B);",
   rungs: 1,
+  parseErrors: 0,
   riskScore: 10,
   grade: "Healthy",
   counts: { critical: 0, high: 0, medium: 1, low: 0 },
@@ -169,6 +170,16 @@ describe("backoff on load shedding", () => {
 });
 
 describe("history store", () => {
+  it("discards misleading grades on partial programs saved by older versions", () => {
+    const partial = entry({ text: "XIC(A)OTE(B);\nBAD(Fault);" });
+    const valid = entry({ id: "valid" });
+    const legacy = JSON.stringify([partial, valid], (key, value) => key === "parseErrors" ? undefined : value);
+    localStorage.setItem("logiclens.history.v1", legacy);
+    const history = loadHistory();
+    expect(history[0]).toMatchObject({ text: partial.text, grade: "Incomplete", riskScore: null });
+    expect(history[1]).toMatchObject({ grade: "Healthy", riskScore: 10 });
+  });
+
   it("round-trips an entry and puts the newest first", () => {
     saveToHistory(entry({ id: "a1", text: "XIC(A)OTE(B);" }));
     saveToHistory(entry({ id: "b2", text: "XIC(C)OTE(D);" }));

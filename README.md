@@ -242,7 +242,7 @@ Every analysis is kept in your browser so you can come back to it.
 | 3 | From an image | Named after the screenshot it came from. |
 | 4 | Details | Source (image or text), date and time, platform and number of rungs. |
 | 5 | Top findings | The most important findings at a glance. |
-| 6 | Risk score | Score, grade and findings per severity: 1 critical, 2 high, 7 medium. |
+| 6 | Risk score | Complete analyses show a score, grade and findings by severity. If a rung failed to parse, History shows **Incomplete** and exports a null score. |
 | 7 | Delete | Removes this entry. |
 | 8 | Reopen | Click a name to open that analysis in the Analyzer again. |
 
@@ -440,7 +440,7 @@ starts nginx, FastAPI and Redis for Chromium and authenticated deployment checks
 
 | Package | Local tests passed | Coverage or scope |
 |---|---|---|
-| `web/` | 414 | 93.57% line coverage overall, 97.83% for the engine. Includes parser parity, simulation, Structured Text and UI components |
+| `web/` | 416 | 93.58% line coverage overall, 97.83% for the engine. Includes parser parity, simulation, Structured Text and UI components |
 | `backend/` | 387 | 94% statement coverage. Includes real Tesseract, ONNX Runtime and Redis |
 | `ml/` | 159 | Generator, model export, decoder parity, assembler and evaluation. Some optional tests need training dependencies and weights |
 | `contract/` | 78 | Reference parser and shared test vectors |

@@ -33,6 +33,22 @@ const CHECK_LABEL: Record<ChecklistKey, string> = {
 
 export function OverviewPanel({ analysis, onFindings }: { analysis: Analysis; onFindings: () => void }) {
   const { faults, stats } = analysis;
+  if (!analysis.parse.ok) {
+    return (
+      <div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm">
+        <h3 className="font-semibold text-amber-200">Incomplete analysis</h3>
+        <p className="text-slate-300">
+          Only the {stats.rungs} parsed {stats.rungs === 1 ? "rung is" : "rungs are"} included in the findings.
+          Fix the highlighted errors and analyse again to see a score and checklist for the whole program.
+        </p>
+        {faults.findings.length > 0 && (
+          <button type="button" onClick={onFindings} className="inline-flex items-center gap-1.5 py-2 text-cyan-300 hover:text-cyan-100">
+            View findings <ArrowRight size={15} aria-hidden />
+          </button>
+        )}
+      </div>
+    );
+  }
   const stat = (label: string, value: number) => (
     <div className="p-2.5 rounded-lg bg-slate-800/60 border border-slate-700/70 text-center">
       <p className="text-slate-100" style={{ fontSize: "1.1rem", fontWeight: 700 }}>{value}</p>

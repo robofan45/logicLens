@@ -22,7 +22,7 @@ import { downloadText, safeFileName } from "../lib/download";
 import { getHistoryEntry, newId, saveToHistory } from "../lib/history";
 import { PLATFORMS, isPlatformId, type PlatformId } from "../lib/platforms";
 import { buildReport } from "../lib/report";
-import { getSample } from "../lib/samples";
+import { getSample, SAMPLES } from "../lib/samples";
 import { useBackend } from "../lib/useBackend";
 
 type ResultTab = "overview" | "ladder" | "trace" | "faults" | "corrections" | "st" | "simulator" | "ai";
@@ -129,6 +129,7 @@ function Workbench({ params }: { params: URLSearchParams }) {
             source: src,
             text: programText,
             rungs: a.stats.rungs,
+            parseErrors: a.parse.errors.length,
             riskScore: a.faults.riskScore,
             grade: a.faults.grade,
             counts: { critical: a.faults.counts.critical, high: a.faults.counts.high, medium: a.faults.counts.medium, low: a.faults.counts.low },
@@ -200,13 +201,13 @@ function Workbench({ params }: { params: URLSearchParams }) {
     const p = analysis.parse;
     return [
       recog,
-      { id: "parse", label: "Parse ladder text", status: p.rungs.length ? "done" : "error", ms: t?.parse, detail: `${p.rungs.length} rungs${p.errors.length ? `, ${p.errors.length} error${p.errors.length > 1 ? "s" : ""}` : ""}` },
+      { id: "parse", label: "Parse ladder text", status: complete ? "done" : "error", ms: t?.parse, detail: `${p.rungs.length} rungs${p.errors.length ? `, ${p.errors.length} error${p.errors.length > 1 ? "s" : ""}` : ""}` },
       { id: "trace", label: "Trace signal flow", status: ok ? "done" : "skipped", ms: t?.xref, detail: ok ? `${analysis.xref.tags.size} tags, ${analysis.xref.outputs.length} outputs` : undefined },
-      { id: "checks", label: "Run checks", status: ok ? "done" : "skipped", ms: t?.faults, detail: ok ? `${analysis.faults.findings.length} findings, risk ${analysis.faults.riskScore}` : undefined },
-      { id: "fix", label: "Suggest corrections", status: ok ? "done" : "skipped", ms: t?.corrections, detail: ok ? `${analysis.corrections.patches.length} patches` : undefined },
-      { id: "st", label: "Generate Structured Text", status: ok ? "done" : "skipped", ms: t?.st, detail: ok ? `${analysis.st.code.split("\n").length} lines` : undefined },
+      { id: "checks", label: "Run checks", status: ok ? "done" : "skipped", ms: t?.faults, detail: complete ? `${analysis.faults.findings.length} findings, risk ${analysis.faults.riskScore}` : ok ? "Parsed rungs only" : undefined },
+      { id: "fix", label: "Suggest corrections", status: complete ? "done" : "skipped", ms: t?.corrections, detail: complete ? `${analysis.corrections.patches.length} patches` : undefined },
+      { id: "st", label: "Generate Structured Text", status: complete ? "done" : "skipped", ms: t?.st, detail: complete ? `${analysis.st.code.split("\n").length} lines` : undefined },
     ];
-  }, [analysis, analyzed, recognition, running, ok, stale, mode]);
+  }, [analysis, analyzed, recognition, running, ok, complete, stale, mode]);
 
   const tabs: TabDef<ResultTab>[] = [
     { id: "overview", label: "Overview", icon: <LayoutDashboard size={13} aria-hidden /> },
@@ -325,7 +326,10 @@ function Workbench({ params }: { params: URLSearchParams }) {
                 <TabPanel id="text" idPrefix="input" active={mode === "text"}>
                   <ProgramEditor
                     value={text}
-                    onChange={(t) => setText(t)}
+                    onChange={(value) => {
+                      if (SAMPLES.some((sample) => sample.name === name && sample.text === text)) setName("My program");
+                      setText(value);
+                    }}
                     errors={liveErrors}
                     onSubmit={() => run(text, source, platform)}
                     onLoadSample={loadSample}

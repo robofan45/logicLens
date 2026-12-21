@@ -1,6 +1,7 @@
 // Local analysis history. Lives only in this browser (localStorage); nothing is uploaded.
 // Every read is validated: storage can be empty, blocked, full, or edited by hand.
 
+import { parseProgram } from "../../engine/parse";
 import { isPlatformId, type PlatformId } from "./platforms";
 
 export interface HistoryEntry {
@@ -11,7 +12,8 @@ export interface HistoryEntry {
   source: "text" | "image";
   text: string;
   rungs: number;
-  riskScore: number;
+  parseErrors: number;
+  riskScore: number | null;
   grade: string;
   counts: { critical: number; high: number; medium: number; low: number };
   topFindings: string[];
@@ -30,6 +32,10 @@ function sanitize(x: unknown): HistoryEntry | null {
   const created = typeof x.createdAt === "string" && !Number.isNaN(Date.parse(x.createdAt)) ? x.createdAt : null;
   if (!created) return null;
   const counts = isObj(x.counts) ? x.counts : {};
+  // Older entries could contain a grade for only the rungs that parsed.
+  const parseErrors = typeof x.parseErrors === "number" && Number.isSafeInteger(x.parseErrors) && x.parseErrors >= 0
+    ? x.parseErrors : parseProgram(x.text).errors.length;
+  const grade = typeof x.grade === "string" ? x.grade.slice(0, 32) : "";
   return {
     id: x.id,
     name: typeof x.name === "string" ? x.name.slice(0, 120) : "Untitled analysis",
@@ -38,8 +44,9 @@ function sanitize(x: unknown): HistoryEntry | null {
     source: x.source === "image" ? "image" : "text",
     text: x.text,
     rungs: num(x.rungs),
-    riskScore: Math.max(0, Math.min(100, num(x.riskScore))),
-    grade: typeof x.grade === "string" ? x.grade.slice(0, 32) : "",
+    parseErrors,
+    riskScore: parseErrors ? null : Math.max(0, Math.min(100, num(x.riskScore))),
+    grade: parseErrors ? "Incomplete" : grade,
     counts: { critical: num(counts.critical), high: num(counts.high), medium: num(counts.medium), low: num(counts.low) },
     topFindings: Array.isArray(x.topFindings) ? x.topFindings.filter((t): t is string => typeof t === "string").map((t) => t.slice(0, 200)).slice(0, 5) : [],
   };

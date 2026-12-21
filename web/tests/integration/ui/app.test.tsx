@@ -70,6 +70,30 @@ describe("analyzer", () => {
     expect(screen.queryByRole("button", { name: /JSON/ })).toBeNull();
   });
 
+  it("keeps partial programs editable without reporting a grade in results or history", async () => {
+    offline();
+    const view = renderAt("/analyzer?sample=faulty-demo");
+    await analysed();
+    const text = "XIC(Power)OTE(Lamp);\nBAD(Fault);\nXIC(Auto)OTE(Motor);";
+    fireEvent.change(editor(), { target: { value: text } });
+    await userEvent.click(screen.getByRole("button", { name: "Analyse" }));
+    await analysed();
+    expect(screen.getByText("Incomplete analysis")).toBeTruthy();
+    expect(screen.queryByText(/Risk score|Healthy|Checklist \(19|findings, risk/)).toBeNull();
+    expect(loadHistory()[0]).toMatchObject({ text, name: "My program", grade: "Incomplete", riskScore: null });
+    await act(() => view.router.navigate("/history"));
+    expect(screen.getByText("Incomplete")).toBeTruthy();
+    expect(screen.queryByText("Healthy")).toBeNull();
+    await userEvent.click(screen.getByRole("link", { name: "My program" }));
+    await analysed();
+    expect(editor().value).toBe(text);
+    fireEvent.change(editor(), { target: { value: text.replace("BAD(Fault);", "XIC(Fault)OTE(Alarm);") } });
+    await userEvent.click(screen.getByRole("button", { name: "Analyse" }));
+    await analysed();
+    expect(screen.getByText("Risk score")).toBeTruthy();
+    expect(loadHistory()[0].riskScore).toEqual(expect.any(Number));
+  });
+
   it("keeps prototype-named field inputs released until actuated", async () => {
     offline();
     renderAt("/analyzer");
