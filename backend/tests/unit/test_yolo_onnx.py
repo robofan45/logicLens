@@ -27,6 +27,12 @@ def test_letterbox_keeps_aspect_and_pads_with_grey():
     assert tuple(arr[320, 320]) == (255, 0, 0)      # content
 
 
+@pytest.mark.parametrize("size", [(1, 8000), (8000, 1)])
+def test_letterbox_keeps_single_pixel_strips(size: tuple[int, int]) -> None:
+    arr, _, _ = letterbox(Image.new("RGB", size, "white"), (640, 640))
+    assert np.count_nonzero(arr[:, :, 0] == 255) == 640
+
+
 def test_nms_suppresses_overlaps_and_keeps_disjoint_boxes():
     boxes = np.array([[0, 0, 10, 10], [1, 1, 11, 11], [50, 50, 60, 60]], dtype=np.float32)
     scores = np.array([0.9, 0.8, 0.7], dtype=np.float32)
@@ -46,6 +52,19 @@ def test_decode_thresholds_runs_classwise_nms_and_maps_back():
     assert dets[0].bbox == pytest.approx((270, 295, 370, 345))
     assert dets[0].name == "NO_Contact" and dets[0].mnemonic == "XIC"
     assert dets[2].structural == "rail_left"
+
+
+def test_nonfinite_model_values_do_not_suppress_valid_detections() -> None:
+    out = _tensor([(0, 100, 100, 20, 20, 0, 0.9), (1, float("nan"), 150, 20, 20, 1, 0.99),
+                   (2, 200, 200, 30, 30, 2, float("inf"))])
+    dets = decode_yolov8(out, conf_thres=0.25, iou_thres=0.45, ratio=1, pad=(0, 0), orig_size=(640, 640))
+    assert [d.class_id for d in dets] == [0]
+
+
+def test_classwise_nms_separates_boxes_with_negative_edges() -> None:
+    out = _tensor([(0, 50, 50, 100, 100, 0, 0.9), (1, -48, -48, 100, 100, 1, 0.8)])
+    dets = decode_yolov8(out, conf_thres=0.25, iou_thres=0.45, ratio=1, pad=(0, 0), orig_size=(640, 640))
+    assert [d.class_id for d in dets] == [0, 1]
 
 
 def test_decode_undoes_the_letterbox_and_clips_to_the_image():

@@ -100,6 +100,17 @@ def test_explain_output_is_validated_and_clipped():
     assert out.ai_findings[1].severity == "medium"
 
 
+def test_invalid_model_references_never_map_to_another_rung() -> None:
+    reply = explain_reply(
+        rung_explanations=[{"rung": n, "text": "not valid"} for n in (0.9, True, float("inf"))],
+        ai_findings=[{"title": "bad refs", "rungs": [1.5, False, float("inf"), "0"]}],
+    )
+    svc, _ = service([reply])
+    out = svc.explain(ExplainRequest(program_text=PROGRAM))
+    assert out.rung_explanations == []
+    assert out.ai_findings[0].rungs == [0]
+
+
 def test_explain_syntax_error_is_422_before_any_llm_call():
     svc, fake = service([])
     with pytest.raises(ApiError) as exc:
@@ -201,6 +212,14 @@ def test_chat_answer_is_clipped_and_empty_answer_is_502():
 def test_chat_about_safety_carries_the_flag():
     svc, _ = service(["You could jumper the guard switch."])
     out = svc.chat(ChatRequest(program_text=SAFETY_PROGRAM, question="How do I bypass the guard?"))
+    assert out.answer.startswith(SAFETY_FLAG)
+
+
+@pytest.mark.parametrize("program,reply", [(SAFETY_PROGRAM, "Rung 0 controls the motor."),
+                                           (PROGRAM, "Check the guard contacts.")])
+def test_safety_flag_on_generic_questions_about_safety(program: str, reply: str) -> None:
+    svc, _ = service([reply])
+    out = svc.chat(ChatRequest(program_text=program, question="What does rung 0 do?"))
     assert out.answer.startswith(SAFETY_FLAG)
 
 

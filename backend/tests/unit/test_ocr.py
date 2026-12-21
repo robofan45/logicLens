@@ -15,6 +15,7 @@ from app.engines.ocr import (
     ("I:1/1", "I:1/1"), ("Start_PB", "Start_PB"), ("Motor.Run", "Motor.Run"), ("%I0.0", "%I0.0"),
     ("Local:1:I.Data.0", "Local:1:I.Data.0"), ("500", "500"), ("0.01", "0.01"), ("500<", "500"),
     ("", ""), ("~~", ""), ("a b", "ab"),
+    ('"Start_PB"', '"Start_PB"'), (' "Auto Mode" ', '"Auto Mode"'),
 ])
 def test_normalize_operand(raw, expected):
     assert normalize_operand(raw) == expected
@@ -47,6 +48,12 @@ def test_vote_prefers_agreeing_plausible_candidates():
     ("OSR", "OSR\nStorage Bit B3:0/0\nOutput Bit B3:0/1", ["B3:0/0", "B3:0/1"]),
     ("JSR", "JSR\nJump To Subroutine\nRoutine Name Fill_Seq", ["Fill_Seq"]),
     ("TON", "garbage line only", ["?", "?", "?"]),
+    ("TON", "Timer T_FILL\nPreset T#5s", ["T_FILL", "T#5s"]),
+    ("CTU", "Counter Parts\nPreset 100", ["Parts", "100"]),
+    ("CTU", "Counter Parts\nPreset 100\nAccum ?", ["Parts", "100", "?"]),
+    ("TON", "Timer T4:0\nTime Base\nPreset 20", ["T4:0", "?", "20", "?"]),
+    ("MOV", 'Source "Set Point"\nDest "Drive Reference"', ['"Set Point"', '"Drive Reference"']),
+    ("MOV", "Source A\nDest B", ["A", "B"]),
 ])
 def test_box_instruction_text_maps_to_operand_order(mnemonic, text, expected):
     assert parse_box_text(mnemonic, text) == expected
@@ -103,6 +110,21 @@ def test_tesseract_runner_is_called_with_stdin_png_and_no_temp_files():
         assert argv[:3] == ["/usr/bin/tesseract-x", "stdin", "stdout"]
         assert head == b"\x89PNG\r\n\x1a\n"
         assert timeout == 7
+
+
+def test_ocr_sheet_size_is_bounded_before_large_crop_upscaling() -> None:
+    sizes = []
+
+    def record_sheet(argv: list[str], data: bytes, timeout: float) -> str:
+        with Image.open(io.BytesIO(data)) as sheet:
+            sizes.append(sheet.size)
+        return ""
+
+    image = Image.new("RGB", (1024, 512), "white")
+    requests = [OcrRequest(i, (0, 0, 1024, 512), "operand") for i in range(41)]
+    out = TesseractOcr(runner=record_sheet, passes=1).read(image, requests)
+    assert len(out) == 41 and len(sizes) == 2
+    assert all(height <= 16_000 and width * height <= 12_000_000 for width, height in sizes)
 
 
 def test_tesseract_failure_degrades_to_unreadable_not_an_exception():

@@ -35,6 +35,7 @@ echo Packages installed.
 :deps_ok
 if not defined LOGICLENS_YOLO_ONNX set "LOGICLENS_YOLO_ONNX=%~dp0..\ml\models\logiclens-yolov8n.onnx"
 if not defined LOGICLENS_ENGINE set "LOGICLENS_ENGINE=auto"
+if defined LOGICLENS_TESSERACT_CMD goto run
 set "TESS="
 where tesseract >nul 2>nul
 if not errorlevel 1 set "TESS=tesseract"

@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import logging
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from typing import Optional, Type, TypeVar
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
+from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, ValidationError
+from pydantic.json_schema import models_json_schema
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
@@ -26,7 +28,7 @@ from .auth import ApiKeyAuth
 from .engines import EngineRegistry
 from .engines.base import NC
 from .errors import ApiError, install_error_handlers
-from .gate import Gates
+from .gate import Gate, Gates
 from .imaging import MultipartCollector, Upload, decode_image, quality_metrics, validate_upload
 from .llm import AnthropicClient, LLMClient, LLMService
 from .middleware import EnvelopeCORSMiddleware, RequestContextMiddleware
@@ -56,16 +58,25 @@ def _disconnected() -> ApiError:
 
 async def read_upload(request: Request, cap_bytes: int) -> Upload:
     """Stream the multipart body into memory, stopping at the cap whatever Content-Length says."""
-    collector = MultipartCollector(request.headers.get("content-type", ""), cap_bytes=cap_bytes)
-    declared = request.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > collector.body_cap:
-        raise collector.too_large()
-    try:
-        async for chunk in request.stream():
-            collector.feed(chunk)
-    except ClientDisconnect:
-        raise _disconnected() from None
-    return collector.finish()
+    with closing(MultipartCollector(request.headers.get("content-type", ""), cap_bytes=cap_bytes)) as collector:
+        if _exceeds_declared_limit(request, collector.body_cap):
+            raise collector.too_large()
+        try:
+            async for chunk in request.stream():
+                collector.feed(chunk)
+        except ClientDisconnect:
+            raise _disconnected() from None
+        return collector.finish()
+
+
+def _exceeds_declared_limit(request: Request, cap_bytes: int) -> bool:
+    declared = request.headers.get("content-length")
+    if declared is None:
+        return False
+    if not declared.isascii() or not declared.isdecimal():
+        raise ApiError(400, "E_BAD_REQUEST", "Invalid Content-Length header.")
+    digits = declared.lstrip("0") or "0"
+    return len(digits) > len(str(cap_bytes)) or int(digits) > cap_bytes
 
 
 async def read_json(request: Request, model: Type[M], cap_bytes: int) -> M:
@@ -73,8 +84,7 @@ async def read_json(request: Request, model: Type[M], cap_bytes: int) -> M:
     if ctype != "application/json":
         raise ApiError(415, "E_UNSUPPORTED_MEDIA", "Send a JSON body (Content-Type: application/json).")
     too_large = ApiError(413, "E_TOO_LARGE", f"JSON body exceeds {cap_bytes // 1024} KB.")
-    declared = request.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > cap_bytes:
+    if _exceeds_declared_limit(request, cap_bytes):
         raise too_large
     body = bytearray()
     try:
@@ -96,8 +106,8 @@ async def read_json(request: Request, model: Type[M], cap_bytes: int) -> M:
 
 
 def _json_body(model: Type[BaseModel]) -> dict:
-    return {"requestBody": {"required": True,
-                            "content": {"application/json": {"schema": model.model_json_schema()}}}}
+    schema = {"$ref": f"#/components/schemas/{model.__name__}"}
+    return {"requestBody": {"required": True, "content": {"application/json": {"schema": schema}}}}
 
 
 _MULTIPART_BODY = {"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {
@@ -111,6 +121,8 @@ def create_app(settings: Optional[Settings] = None, *, llm_client: Optional[LLMC
     settings = settings or Settings()
     _configure_logging(settings.log_level)
     gates = Gates.from_settings(settings)
+    # Admit a bounded number of uploads before buffering them. Never block the event loop.
+    uploads = Gate("upload", settings.inference_concurrency + settings.inference_queue, 0, 0)
     if llm_client is None and settings.llm_enabled:
         llm_client = AnthropicClient(settings.anthropic_api_key.get_secret_value(), settings.llm_timeout_s,
                                      settings.llm_max_retries)
@@ -125,9 +137,11 @@ def create_app(settings: Optional[Settings] = None, *, llm_client: Optional[LLMC
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        await run_in_threadpool(engines.warmup)
-        yield
-        await limiter.close()
+        try:
+            await run_in_threadpool(engines.warmup)
+            yield
+        finally:
+            await limiter.close()
 
     app = FastAPI(title="LogicLens API", version=__version__, lifespan=lifespan,
                   docs_url="/docs" if settings.docs else None, redoc_url=None,
@@ -150,6 +164,8 @@ def create_app(settings: Optional[Settings] = None, *, llm_client: Optional[LLMC
         await limiter.check(request, "api")
 
     guarded = [Depends(auth), Depends(api_rate_limit)]
+    if settings.docs and auth.enabled:
+        guarded.append(Depends(APIKeyHeader(name="X-API-Key", auto_error=False)))
 
     @app.get("/health", tags=["meta"])
     async def health():
@@ -181,9 +197,10 @@ def create_app(settings: Optional[Settings] = None, *, llm_client: Optional[LLMC
             "platforms": PLATFORMS,
         }
 
-    def parse_pipeline(engine, data: bytes, media_type: str, platform: Optional[str]) -> dict:
+    def parse_pipeline(engine, data: bytes, platform: Optional[str]) -> dict:
         t0 = time.perf_counter()
         with gates.cpu.slot():
+            media_type = validate_upload(data)
             image = decode_image(data, media_type, max_pixels=settings.max_image_pixels,
                                  max_side=settings.max_image_side)
             quality = quality_metrics(image)
@@ -197,16 +214,16 @@ def create_app(settings: Optional[Settings] = None, *, llm_client: Optional[LLMC
     @app.post("/api/analyze/parse", tags=["analyze"], dependencies=guarded, openapi_extra=_MULTIPART_BODY)
     async def parse(request: Request):
         engine = engines.select()
-        if engine.uses_llm:
-            await limiter.check(request, "llm")
-        upload = await read_upload(request, settings.upload_cap_bytes)
-        platform = upload.fields.get("platform") or None
-        if platform is not None and platform not in PLATFORMS:
-            raise ApiError(422, "E_VALIDATION", "Unknown platform.",
-                           details=[{"loc": ["platform"], "msg": "must be one of: " + ", ".join(PLATFORMS),
-                                     "type": "enum"}])
-        media_type = validate_upload(upload.file)
-        return JSONResponse(await run_in_threadpool(parse_pipeline, engine, upload.file, media_type, platform))
+        with uploads.slot():
+            if engine.uses_llm:
+                await limiter.check(request, "llm")
+            upload = await read_upload(request, settings.upload_cap_bytes)
+            platform = upload.fields.get("platform") or None
+            if platform is not None and platform not in PLATFORMS:
+                raise ApiError(422, "E_VALIDATION", "Unknown platform.",
+                               details=[{"loc": ["platform"], "msg": "must be one of: " + ", ".join(PLATFORMS),
+                                         "type": "enum"}])
+            return JSONResponse(await run_in_threadpool(parse_pipeline, engine, upload.file, platform))
 
     @app.post("/api/analyze/text", tags=["analyze"], dependencies=guarded, openapi_extra=_json_body(TextRequest))
     async def analyze_text(request: Request):
@@ -233,6 +250,11 @@ def create_app(settings: Optional[Settings] = None, *, llm_client: Optional[LLMC
         body = await read_json(request, ChatRequest, settings.json_cap_bytes)
         return JSONResponse((await run_in_threadpool(llm.chat, body)).model_dump())
 
+    if settings.docs:
+        # These requests are streamed manually, so FastAPI cannot discover their nested models.
+        models = [(model, "validation") for model in (TextRequest, ExplainRequest, ChatRequest)]
+        _, schemas = models_json_schema(models, ref_template="#/components/schemas/{model}")
+        app.openapi().setdefault("components", {}).setdefault("schemas", {}).update(schemas["$defs"])
     return app
 
 

@@ -64,6 +64,18 @@ def test_png_with_any_trailing_bytes_after_iend_is_rejected():
         validate_upload(png_bytes() + b"\x00")
 
 
+@pytest.mark.parametrize("data", [png_bytes()[:-12], _jpeg()[:-2], _webp()[:-1]])
+def test_incomplete_image_container_is_rejected_even_if_pixels_decode(data: bytes) -> None:
+    with pytest.raises(ApiError) as exc:
+        validate_upload(data)
+    assert (exc.value.status, exc.value.code) == (422, "E_BAD_IMAGE")
+
+
+def test_progressive_jpeg_is_accepted() -> None:
+    data = encode(Image.effect_noise((128, 128), 80).convert("RGB"), "JPEG", progressive=True)
+    assert validate_upload(data) == "image/jpeg"
+
+
 def test_jpeg_with_pdf_header_in_first_kilobyte_is_rejected():
     # A COM segment carrying '%PDF-' makes the file a JPEG/PDF polyglot (PDF readers scan 1 KB).
     jpeg = _jpeg()

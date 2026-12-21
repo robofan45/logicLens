@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import io
 import logging
+import math
 import os
 import re
 import shutil
@@ -119,8 +120,10 @@ def _normalize_logix_module(s: str) -> Optional[str]:
 def normalize_operand(raw: str) -> str:
     """Clean one OCR'd operand: drop whitespace and RSLogix live-value markers, fix the usual
     letter/digit confusions inside SLC addresses (I:]->I:1, 0:2->O:2, B3:O/l->B3:0/1)."""
-    s = "".join((raw or "").split())
-    s = s.rstrip("<>?").strip("~`'\",;")
+    s = (raw or "").strip().rstrip("<>?").strip("~`' ,;")
+    if s.startswith('"') and s.endswith('"'):
+        return s if classify_operand(s) is not None else ""
+    s = "".join(s.split()).strip('"')
     if not s:
         return ""
     op = classify_operand(s)
@@ -220,10 +223,16 @@ def box_mnemonic(text: str) -> Optional[str]:
     return None
 
 
+def _box_value(text: str) -> str:
+    text = text.strip()
+    return normalize_operand(text if text.startswith('"') else text.partition(" ")[0])
+
+
 def parse_box_text(mnemonic: str, text: str) -> List[str]:
     """Map the text inside a box instruction to its LLT operands in order ('?' when unreadable)."""
     slots = _SLOTS.get(mnemonic, [])
     found: Dict[str, str] = {}
+    labels: set[str] = set()
     pending: Optional[str] = None
     for raw_line in (text or "").splitlines():
         line = " ".join(raw_line.split())
@@ -231,9 +240,11 @@ def parse_box_text(mnemonic: str, text: str) -> List[str]:
         if not line or low == mnemonic.lower() or low.startswith(_DESCRIPTIONS):
             continue
         for label, slot in _BOX_LABELS:
+            if slot in ("a", "b") and "source" in slots and low == label:
+                continue  # MOV Source A: A is the tag, not part of the field name.
             if low.startswith(label + " ") or low == label:
-                value = line[len(label):].strip().split(" ")[0] if len(line) > len(label) else ""
-                value = normalize_operand(value)
+                labels.add(slot)
+                value = _box_value(line[len(label):])
                 if value and classify_operand(value) is not None:
                     found.setdefault(slot, value)
                     pending = None
@@ -242,14 +253,16 @@ def parse_box_text(mnemonic: str, text: str) -> List[str]:
                 break
         else:
             if pending and pending not in found:
-                value = normalize_operand(line.split(" ")[0])
+                value = _box_value(line)
                 if value and classify_operand(value) is not None:
                     found[pending] = value
             pending = None
     out: List[str] = []
     for slot in slots:
-        if slot == "base" and "base" not in found:
+        if slot == "base" and "base" not in labels:
             continue  # Logix timers have no time base: TON(T, preset, accum)
+        if slot == "accum" and "accum" not in labels and "base" not in labels and "preset" in labels:
+            continue  # IEC timers and counters can consist of only a tag and preset.
         value = found.get(slot) or found.get(_FALLBACK.get(slot, ""), "")
         out.append(value or "?")
     return out
@@ -291,9 +304,9 @@ def parse_tsv(tsv: str, bands: Sequence[Tuple[int, int]], multiline: bool) -> Li
 Runner = Callable[[List[str], bytes, float], str]
 
 _WHITELIST = {
-    "operand": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789:/._[]%#",
+    "operand": 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789:/._[]%# "',
     "digits": "0123456789",
-    "block": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789:/._[]%#<>()-+",
+    "block": 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789:/._[]%#<>()-+ "',
 }
 # (scale, binarize) variants per kind, best first; operand readings are voted across the first
 # ``passes`` of them (LOGICLENS_OCR_PASSES). Measured on the PLC1 sample with +/-3 px box jitter
@@ -302,6 +315,8 @@ _WHITELIST = {
 _VARIANTS = {"operand": [(6, True), (4, True), (3, False), (5, True), (8, True)], "digits": [(3, False)],
              "block": [(3, False)]}
 _MAX_SHEET_CROPS = 40
+_MAX_SHEET_PIXELS = 12_000_000
+_MAX_SHEET_HEIGHT = 16_000
 
 
 def _ink_map(crop: Image.Image) -> np.ndarray:
@@ -347,6 +362,13 @@ def _sheet(crops: Sequence[Image.Image], scale: int) -> Tuple[Image.Image, List[
         bands.append((y, y + c.height))
         y += c.height + pad
     return sheet, bands
+
+
+def _sheet_scale_limit(inks: Sequence[np.ndarray]) -> int:
+    """Bound the padded sheet before allocating scaled crops for high-resolution uploads."""
+    width = max(ink.shape[1] for ink in inks) + 24
+    height = sum(ink.shape[0] + 12 for ink in inks) + 12
+    return min(_MAX_SHEET_HEIGHT // height, math.isqrt(_MAX_SHEET_PIXELS // (width * height)))
 
 
 def _touching(mask: np.ndarray, seed: np.ndarray) -> np.ndarray:
@@ -454,22 +476,33 @@ class TesseractOcr:
         x2, y2 = min(image.width, x2), min(image.height, y2)
         if x2 - x1 < 2 or y2 - y1 < 2:
             return None
+        width, height = x2 - x1, y2 - y1
+        ratio = min(512 / width, 256 / height)
+        if ratio < 1:
+            size = (max(1, round(width * ratio)), max(1, round(height * ratio)))
+            return image.resize(size, Image.Resampling.BILINEAR, box=(x1, y1, x2, y2))
         return image.crop((x1, y1, x2, y2))
 
     def read(self, image: Optional[Image.Image], requests: Sequence[OcrRequest]) -> Dict[Hashable, str]:
         out: Dict[Hashable, str] = {r.key: "" for r in requests}
         if image is None or not requests:
             return out
-        by_kind: Dict[str, List[Tuple[OcrRequest, np.ndarray]]] = defaultdict(list)
+        by_kind: Dict[str, List[OcrRequest]] = defaultdict(list)
         for r in requests:
-            crop = self._crop(image, r.region)
-            if crop is not None:
-                by_kind[r.kind].append((r, isolate_text(crop, r.symbol_edge)))
+            by_kind[r.kind].append(r)
         for kind, items in by_kind.items():
             for start in range(0, len(items), _MAX_SHEET_CROPS):
-                chunk = items[start:start + _MAX_SHEET_CROPS]
+                chunk = []
+                for req in items[start:start + _MAX_SHEET_CROPS]:
+                    crop = self._crop(image, req.region)
+                    if crop is not None:
+                        chunk.append((req, isolate_text(crop, req.symbol_edge)))
+                if not chunk:
+                    continue
+                limit = _sheet_scale_limit([ink for _, ink in chunk])
+                variants = dict.fromkeys((min(s, limit), b) for s, b in _VARIANTS[kind][:self.passes])
                 readings: List[List[str]] = []
-                for scale, binarize in _VARIANTS[kind][:self.passes]:
+                for scale, binarize in variants:
                     sheet, bands = _sheet([_prep(c, scale, binarize) for _, c in chunk], scale)
                     readings.append(parse_tsv(self._tsv(sheet, kind), bands, multiline=(kind == "block")))
                 for i, (req, ink) in enumerate(chunk):

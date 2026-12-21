@@ -139,6 +139,17 @@ def test_missing_connectors_infer_a_parallel_output():
     assert texts == ["XIC(A)[OTE(B),OTE(C)];"]
 
 
+def test_unconditional_box_and_end_are_separate_rungs() -> None:
+    contact = sym("NO_Contact", 100, 100)
+    coil = sym("Output_Coil", 760, 100)
+    move = box("MOV_Move", 670, 190, 800, 260)
+    end = sym("END_End", 760, 320)
+    labels = [above("Run", contact), above("Motor", coil), ("Source 0", (700, 210)), ("Dest N7:1", (700, 240))]
+    texts, warnings, _ = run([contact, coil, move, end], labels)
+    assert texts == ["XIC(Run)OTE(Motor);", "MOV(0,N7:1);", "END();"]
+    assert not warnings
+
+
 def test_nested_branch_on_the_first_leg():
     a, b, c, d = (sym("NO_Contact", 100, 100), sym("NO_Contact", 200, 100), sym("NO_Contact", 200, 190),
                   sym("NO_Contact", 200, 280))

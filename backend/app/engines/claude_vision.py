@@ -216,7 +216,7 @@ class ClaudeVisionEngine:
             result = self._complete([first], deadline)
             out, problems = self._check(result)
             if problems:
-                log.info("vision reply needs repair: %s", problems[:3])
+                log.info("vision reply needs repair (%d issues)", len(problems))
                 retry = self._complete([first, {"role": "assistant", "content": result.text[:20_000] or "(empty)"},
                                         {"role": "user", "content": REPAIR.format(problems="\n".join(problems[:20]))}],
                                        deadline)

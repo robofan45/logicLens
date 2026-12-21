@@ -36,7 +36,7 @@ def letterbox(img: Image.Image, new_hw: Tuple[int, int]) -> Tuple[np.ndarray, fl
     new_h, new_w = new_hw
     w, h = img.size
     ratio = min(new_w / w, new_h / h)
-    unpad_w, unpad_h = int(round(w * ratio)), int(round(h * ratio))
+    unpad_w, unpad_h = max(1, round(w * ratio)), max(1, round(h * ratio))
     dw, dh = (new_w - unpad_w) / 2.0, (new_h - unpad_h) / 2.0
     resized = img if (unpad_w, unpad_h) == (w, h) else img.resize((unpad_w, unpad_h), Image.BILINEAR)
     canvas = Image.new("RGB", (new_w, new_h), (PAD_VALUE, PAD_VALUE, PAD_VALUE))
@@ -86,7 +86,7 @@ def decode_yolov8(output: np.ndarray, *, conf_thres: float, iou_thres: float, ra
     scores = preds[:, 4:]
     cls = scores.argmax(axis=1)
     conf = scores[np.arange(len(scores)), cls]
-    mask = conf >= conf_thres
+    mask = (conf >= conf_thres) & np.isfinite(conf) & np.isfinite(preds[:, :4]).all(axis=1)
     if not mask.any():
         return []
     preds, cls, conf = preds[mask], cls[mask], conf[mask]
@@ -95,7 +95,7 @@ def decode_yolov8(output: np.ndarray, *, conf_thres: float, iou_thres: float, ra
         preds, cls, conf = preds[top], cls[top], conf[top]
     cx, cy, bw, bh = preds[:, 0], preds[:, 1], preds[:, 2], preds[:, 3]
     xyxy = np.stack([cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2], axis=1)
-    offset = cls[:, None].astype(np.float32) * (float(np.abs(xyxy).max()) + 1.0)  # class-wise NMS
+    offset = cls[:, None].astype(np.float32) * (float(np.ptp(xyxy)) + 1.0)  # include negative box edges
     keep = nms(xyxy + offset, conf, iou_thres)[:max_det]
     dw, dh = float(pad[0]), float(pad[1])
     width, height = orig_size

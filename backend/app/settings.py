@@ -10,9 +10,12 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import Annotated, List, Literal, Optional
+from urllib.parse import urlsplit
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+from .auth import MAX_KEY_CHARS
 
 EngineChoice = Literal["auto", "yolo", "claude", "hybrid", "stub"]
 
@@ -35,6 +38,7 @@ class Settings(BaseSettings):
         extra="ignore",
         populate_by_name=True,
         frozen=True,
+        hide_input_in_errors=True,
     )
 
     # ---- vision engines -------------------------------------------------------------------
@@ -97,8 +101,11 @@ class Settings(BaseSettings):
         out = []
         for origin in _split_csv(value):
             origin = str(origin).strip().rstrip("/")
-            if origin != "*" and not _ORIGIN_RE.match(origin):
-                raise ValueError(f"invalid CORS origin {origin!r}: use scheme://host[:port] with no path")
+            if origin != "*":
+                parsed = urlsplit(origin)
+                if (not _ORIGIN_RE.fullmatch(origin) or not parsed.hostname
+                        or origin.endswith(":") or parsed.port == 0):
+                    raise ValueError("invalid CORS origin: use scheme://host[:port] with no path")
             out.append(origin)
         return out
 
@@ -110,6 +117,9 @@ class Settings(BaseSettings):
             raw = key.get_secret_value() if isinstance(key, SecretStr) else str(key)
             if len(raw) < MIN_API_KEY_CHARS:
                 raise ValueError(f"every API key must be at least {MIN_API_KEY_CHARS} characters")
+            if len(raw) > MAX_KEY_CHARS or not raw.isascii() or not raw.isprintable() or raw != raw.strip():
+                raise ValueError(f"API keys must be printable ASCII, at most {MAX_KEY_CHARS} characters, "
+                                 "without leading or trailing spaces")
             keys.append(raw)
         return keys
 

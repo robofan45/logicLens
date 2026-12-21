@@ -253,7 +253,8 @@ class _Assembler:
 
     def _attach_loose_rows(self, groups: List[List[int]], branches: List[_Branch]) -> List[List[int]]:
         """Connector-less lower rows: an input-only row is a parallel leg of the rung above; an
-        output-only row under that rung's outputs is a parallel output."""
+        matching coils can be parallel outputs. Boxes and control instructions may be
+        unconditional rungs and require explicit connectors to join the rung above."""
         result: List[List[int]] = []
         for g in groups:
             if len(g) == 1 and result:
@@ -265,8 +266,8 @@ class _Assembler:
                 xs = min(s.det.bbox[0] for s in syms) - 0.75 * self.mw
                 xe = max(s.det.bbox[2] for s in syms) + 0.75 * self.mw
                 input_leg = all(s.role == "in" for s in syms)
-                output_leg = all(s.role == "out" for s in syms) and any(
-                    o.det.bbox[0] < xe and o.det.bbox[2] > xs for o in outputs_above)
+                output_leg = all(s.style == "coil" for s in syms) and any(
+                    o.style == "coil" and o.det.bbox[0] < xe and o.det.bbox[2] > xs for o in outputs_above)
                 if input_leg or output_leg:
                     if output_leg:
                         overlap = [o for o in outputs_above if o.det.bbox[0] < xe and o.det.bbox[2] > xs]

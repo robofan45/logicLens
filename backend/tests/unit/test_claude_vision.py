@@ -1,6 +1,7 @@
 import base64
 import io
 import json
+import logging
 
 import pytest
 from PIL import Image, ImageDraw
@@ -66,8 +67,9 @@ def test_image_is_sent_as_a_base64_png_block_downscaled_and_boxes_are_mapped_bac
     assert f"{sent.size[0]}x{sent.size[1]}" in text_block
 
 
-def test_invalid_rung_text_is_repaired_with_the_parser_errors():
-    bad = vision_json([{"number": 0, "text": "XIC(A]OTE(B);"}])
+def test_invalid_rung_text_is_repaired_with_the_parser_errors(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="logiclens.claude_vision")
+    bad = vision_json([{"number": 0, "text": "XIC(Confidential_Plant_Tag]OTE(B);"}])
     eng, fake = engine([bad, vision_json([{"number": 0, "text": "XIC(A)OTE(B);"}])])
     program = eng.parse(image(), None).to_json()
     assert [r["text"] for r in program["rungs"]] == ["XIC(A)OTE(B);"]
@@ -75,6 +77,7 @@ def test_invalid_rung_text_is_repaired_with_the_parser_errors():
     repair_msgs = fake.calls[1]["messages"]
     assert [m["role"] for m in repair_msgs] == ["user", "assistant", "user"]
     assert "E_UNBALANCED" in repair_msgs[-1]["content"]
+    assert "Confidential_Plant_Tag" not in caplog.text
 
 
 def test_not_json_then_json_is_repaired():

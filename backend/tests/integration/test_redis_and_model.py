@@ -66,6 +66,8 @@ def test_meta_reports_a_shared_limiter(redis_url):
 
 def test_redis_outage_degrades_to_per_process_limits():
     dead = f"redis://127.0.0.1:{_free_port()}/0"
+    with TestClient(create_app(Settings(redis_url=dead))) as probe:
+        assert probe.get("/api/meta").json()["limits"]["rate_limit_shared"] is False
     with TestClient(create_app(Settings(redis_url=dead, rate_limit_per_min=2))) as client:
         statuses = [client.post("/api/analyze/text", json={"text": PROGRAM}).status_code for _ in range(3)]
     assert statuses == [200, 200, 429]

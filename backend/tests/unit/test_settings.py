@@ -31,7 +31,8 @@ def test_cors_origins_are_comma_separated_and_normalised(monkeypatch):
     assert Settings().cors_origins == ["https://app.example.com", "http://localhost:5173"]
 
 
-@pytest.mark.parametrize("bad", ["ftp://x.example", "app.example.com", "https://x.example/path", "https://"])
+@pytest.mark.parametrize("bad", ["ftp://x.example", "app.example.com", "https://x.example/path", "https://",
+                                 "http://localhost:99999", "http://localhost:", "http://:8000", "https://[::"])
 def test_invalid_cors_origin_is_rejected(monkeypatch, bad):
     monkeypatch.setenv("LOGICLENS_CORS_ORIGINS", bad)
     with pytest.raises(ValidationError):
@@ -48,8 +49,16 @@ def test_api_keys_parse_and_never_appear_in_repr(monkeypatch):
 
 def test_short_api_key_is_rejected(monkeypatch):
     monkeypatch.setenv("LOGICLENS_API_KEYS", "short-key")
-    with pytest.raises(ValidationError, match="at least 16"):
+    with pytest.raises(ValidationError, match="at least 16") as exc:
         Settings()
+    assert "short-key" not in str(exc.value)
+
+
+@pytest.mark.parametrize("key", ["a" * 513, "a" * 16 + "\ninvalid", "sëcret" * 3])
+def test_api_keys_must_be_usable_in_http_headers(key: str) -> None:
+    with pytest.raises(ValidationError) as exc:
+        Settings(api_keys=key)
+    assert key not in str(exc.value)
 
 
 def test_unknown_engine_fails_fast(monkeypatch):

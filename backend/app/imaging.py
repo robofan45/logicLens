@@ -70,7 +70,7 @@ def _png_end(data: bytes) -> Optional[int]:
         if end > len(data):
             return None  # truncated: the decoder will reject it
         if kind == b"IEND":
-            return end
+            return end if length == 0 else None
         pos = end
     return None
 
@@ -84,7 +84,7 @@ def _webp_end(data: bytes) -> Optional[int]:
 def _jpeg_end(data: bytes) -> Optional[int]:
     """Offset just past EOI, walking marker segments and entropy-coded data."""
     pos, n = 2, len(data)
-    while pos + 4 <= n:
+    while pos + 2 <= n:
         if data[pos] != 0xFF:
             return None
         marker = data[pos + 1]
@@ -96,13 +96,20 @@ def _jpeg_end(data: bytes) -> Optional[int]:
         if 0xD0 <= marker <= 0xD7 or marker == 0x01:
             pos += 2
             continue
+        if pos + 4 > n:
+            return None
         (seg_len,) = struct.unpack(">H", data[pos + 2:pos + 4])
+        if seg_len < 2:
+            return None
         pos += 2 + seg_len
         if marker == 0xDA:  # start of scan: skip entropy-coded data up to the next real marker
             while pos + 1 < n:
-                if data[pos] == 0xFF and data[pos + 1] not in (0x00,) and not (0xD0 <= data[pos + 1] <= 0xD7):
+                pos = data.find(b"\xff", pos)
+                if pos < 0 or pos + 1 >= n:
+                    return None
+                if data[pos + 1] != 0x00 and not (0xD0 <= data[pos + 1] <= 0xD7):
                     break
-                pos += 1
+                pos += 2
     return None
 
 
@@ -111,7 +118,9 @@ def check_polyglot(data: bytes, media_type: str) -> None:
     if _has_signature(data[:_HEAD_WINDOW]):
         raise _unsupported("File looks like a polyglot (embedded markup or document header); upload a plain image.")
     end = {"image/png": _png_end, "image/webp": _webp_end, "image/jpeg": _jpeg_end}[media_type](data)
-    if end is None or end >= len(data):
+    if end is None:
+        raise _bad_image("The image is truncated or corrupt.")
+    if end >= len(data):
         return
     trailing = data[end:]
     if media_type == "image/jpeg" and not _has_signature(trailing):
@@ -135,10 +144,12 @@ def _to_rgb(img: Image.Image) -> Image.Image:
         bg.paste(rgba, mask=rgba.getchannel("A"))
         return bg
     if img.mode.startswith("I;16") or img.mode in ("I", "F"):
-        arr = np.asarray(img, dtype=np.float64)
+        arr = np.asarray(img).astype(np.float32)
         hi = float(arr.max()) if arr.size else 0.0
-        scaled = (arr / hi * 255.0) if hi > 255 else arr
-        return Image.fromarray(np.clip(scaled, 0, 255).astype(np.uint8), "L").convert("RGB")
+        if hi > 255:
+            arr *= 255.0 / hi
+        np.clip(arr, 0, 255, out=arr)
+        return Image.fromarray(arr.astype(np.uint8)).convert("RGB")
     if img.mode != "RGB":
         return img.convert("RGB")
     return img
@@ -163,7 +174,7 @@ def decode_image(data: bytes, media_type: str, *, max_pixels: int, max_side: int
                          f"{max_pixels / 1e6:.0f} MP.")
     try:
         img.load()
-        img = ImageOps.exif_transpose(img) or img
+        ImageOps.exif_transpose(img, in_place=True)
         return _to_rgb(img)
     except Image.DecompressionBombError:  # pragma: no cover - caught by the explicit cap above
         raise _bad_image("The image is too large.") from None
@@ -187,8 +198,7 @@ def quality_metrics(img: Image.Image) -> Dict[str, float]:
     width, height = img.size
     small = img
     if max(img.size) > 1024:
-        small = img.copy()
-        small.thumbnail((1024, 1024), Image.BILINEAR)
+        small = ImageOps.contain(img, (1024, 1024), Image.BILINEAR)
     a = np.asarray(small.convert("RGB"), dtype=np.float32)
     if a.shape[0] < 3 or a.shape[1] < 3:
         return {"overall": 0.0, "blur": 0.0, "contrast": 0.0}
@@ -267,6 +277,13 @@ class MultipartCollector:
     def too_large(self) -> ApiError:
         mb = self.cap / (1024 * 1024)
         return ApiError(413, "E_TOO_LARGE", f"Upload exceeds the {mb:g} MB limit.")
+
+    def close(self) -> None:
+        # Bound callbacks reference this collector. Break the cycle even on disconnect.
+        self._parser.callbacks.clear()
+        self._parser.close()
+        self._file = None
+        self._buf.clear()
 
     def feed(self, chunk: bytes) -> None:
         self.bytes_seen += len(chunk)

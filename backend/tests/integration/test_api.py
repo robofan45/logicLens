@@ -7,14 +7,18 @@ import logging
 import struct
 import threading
 import zlib
+from concurrent.futures import ThreadPoolExecutor
+from typing import Callable
 
 import jsonschema
 import numpy as np
 import pytest
+from fastapi.testclient import TestClient
 from PIL import Image
 
 from app.engines.base import CLASSES, NC
 from app.engines.ocr import FakeOcr
+from app.schemas import Program
 from tests.fakes import FakeDetector, FakeLLM, vision_json
 from tests.helpers import SAMPLE_IMAGE, SAMPLE_TRUTH, encode, png_bytes
 
@@ -204,6 +208,33 @@ def test_parse_is_503_busy_when_the_inference_gate_is_full(make_client):
         t.join()
     assert_error(resp, 503, "E_BUSY")
     assert resp.headers["retry-after"]
+    assert upload(client).status_code == 200
+
+
+def test_pending_parse_has_bounded_upload_slots(
+    make_client: Callable[..., TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = make_client(engine="stub", inference_concurrency=1, inference_queue=0)
+    stub = client.app.state.engines.stub
+    real_parse = stub.parse
+    started, release = threading.Event(), threading.Event()
+
+    def wait_for_release(image: Image.Image, platform: str | None) -> Program:
+        started.set()
+        release.wait(5)
+        return real_parse(image, platform)
+
+    monkeypatch.setattr(stub, "parse", wait_for_release)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(upload, client)
+        try:
+            assert started.wait(5)
+            # Rejected before even checking the media type or buffering the body.
+            assert_error(client.post("/api/analyze/parse", json={}), 503, "E_BUSY")
+            assert client.get("/health").status_code == 200
+        finally:
+            release.set()
+        assert first.result().status_code == 200
     assert upload(client).status_code == 200
 
 
@@ -474,6 +505,7 @@ def test_request_id_is_echoed_when_safe_and_replaced_otherwise(make_client):
     assert client.get("/health", headers={"X-Request-ID": "trace-12345678"}).headers["x-request-id"] == "trace-12345678"
     replaced = client.get("/health", headers={"X-Request-ID": "bad id\r\nX-Injected: 1"}).headers["x-request-id"]
     assert replaced != "bad id" and len(replaced) == 32
+    assert client.get("/health", headers={"X-Request-ID": "trace-valid\n"}).headers["x-request-id"] != "trace-valid\n"
 
 
 def test_docs_are_off_by_default_and_on_with_a_relaxed_csp(make_client):
@@ -484,7 +516,32 @@ def test_docs_are_off_by_default_and_on_with_a_relaxed_csp(make_client):
     assert client.get("/openapi.json").status_code == 200
 
 
+def test_openapi_references_resolve_and_show_key_requirements(make_client: Callable[..., TestClient]) -> None:
+    spec = make_client(docs=True, api_keys=KEY).get("/openapi.json").json()
+    schemas = spec["components"]["schemas"]
+    for path, request, nested in (("/api/chat", "ChatRequest", "ChatTurn"),
+                                  ("/api/analyze/explain", "ExplainRequest", "FindingIn")):
+        operation = spec["paths"][path]["post"]
+        body = operation["requestBody"]["content"]["application/json"]["schema"]
+        assert body["$ref"] == f"#/components/schemas/{request}"
+        assert f"#/components/schemas/{nested}" in json.dumps(schemas[request])
+        assert nested in schemas
+        assert operation["security"] == [{"APIKeyHeader": []}]
+    assert spec["components"]["securitySchemes"]["APIKeyHeader"]["name"] == "X-API-Key"
+    assert "security" not in spec["paths"]["/health"]["get"]
+
+
 # ============================================================================ zero retention
+def test_unmatched_urls_are_not_written_to_log(
+    make_client: Callable[..., TestClient], caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger="logiclens.access"):
+        response = make_client().get("/private-plant-name%0Asensitive")
+    assert response.status_code == 404
+    assert all("private-plant-name" not in record.getMessage() for record in caplog.records
+               if record.name == "logiclens.access")
+
+
 def test_uploads_never_touch_the_filesystem_and_never_reach_the_logs(make_client, monkeypatch, caplog):
     import tempfile
 

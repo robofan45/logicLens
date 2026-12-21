@@ -80,6 +80,7 @@ class RedisBackend:
         self.clock = clock
         self.prefix = prefix
         self._last_warning = 0.0
+        self.available = True
 
     async def hit(self, key: str, limit: int, window: int) -> Decision:
         now = self.clock()
@@ -91,10 +92,12 @@ class RedisBackend:
                 pipe.expire(rkey, window + 5)
                 count, _ = await pipe.execute()
         except Exception as exc:  # any Redis/network failure: degrade to per-process limits
+            self.available = False
             if now - self._last_warning > 60:
                 log.warning("Redis rate limiting failed (%s); using the in-memory limiter", type(exc).__name__)
                 self._last_warning = now
             return await self.fallback.hit(key, limit, window)
+        self.available = True
         return _decision(int(count), limit, start, window, now)
 
     async def close(self) -> None:
@@ -124,7 +127,7 @@ class RateLimiter:
 
     @property
     def shared(self) -> bool:
-        return isinstance(self.backend, RedisBackend)
+        return isinstance(self.backend, RedisBackend) and self.backend.available
 
     def identity(self, request) -> str:
         key = request.headers.get("x-api-key")

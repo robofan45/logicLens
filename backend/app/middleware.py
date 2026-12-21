@@ -47,7 +47,7 @@ class RequestContextMiddleware:
             await self.app(scope, receive, send)
             return
         incoming = Headers(scope=scope).get("x-request-id", "")
-        request_id = incoming if _REQUEST_ID_RE.match(incoming) else uuid.uuid4().hex
+        request_id = incoming if _REQUEST_ID_RE.fullmatch(incoming) else uuid.uuid4().hex
         state = scope.setdefault("state", {})
         state["request_id"] = request_id
         token = request_id_var.set(request_id)
@@ -83,7 +83,8 @@ class RequestContextMiddleware:
                                         status_code=500)
                 await response(scope, receive, send_wrapper)
         finally:
-            access_log.info("%s %s %s %.1fms request_id=%s", scope.get("method", "-"), path, status,
+            route = getattr(scope.get("route"), "path", "<unmatched>")
+            access_log.info("%s %s %s %.1fms request_id=%s", scope.get("method", "-"), route, status,
                             (time.perf_counter() - t0) * 1000, request_id)
             request_id_var.reset(token)
 

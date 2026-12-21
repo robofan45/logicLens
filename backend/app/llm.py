@@ -230,14 +230,19 @@ _SEVERITY = {"critical": "critical", "high": "high", "medium": "medium", "low": 
              "major": "high", "severe": "critical"}
 
 
-def _int_list(values: Any, allowed: set) -> List[int]:
+def _rung_number(value: Any, allowed: set[int]) -> Optional[int]:
+    if isinstance(value, str) and value.isdecimal() and len(value) <= 16:
+        value = int(value)
+    if isinstance(value, int) and not isinstance(value, bool) and value in allowed:
+        return value
+    return None
+
+
+def _int_list(values: Any, allowed: set[int]) -> List[int]:
     out = []
     for v in values if isinstance(values, list) else []:
-        try:
-            n = int(v)
-        except (TypeError, ValueError):
-            continue
-        if n in allowed and n not in out:
+        n = _rung_number(v, allowed)
+        if n is not None and n not in out:
             out.append(n)
     return out[:64]
 
@@ -305,7 +310,7 @@ class LLMService:
                 break
             except (ValueError, ValidationError) as exc:
                 problem = str(exc).splitlines()[0][:300]
-                log.info("explain output invalid (attempt %d): %s", attempt + 1, problem)
+                log.info("explain output invalid (attempt %d)", attempt + 1)
                 messages = messages[:1] + [{"role": "assistant", "content": result.text[:20_000] or "(empty)"},
                                            {"role": "user", "content": REPAIR_PROMPT.format(problems=problem)}]
         if draft is None:
@@ -313,11 +318,8 @@ class LLMService:
         explanations = []
         seen = set()
         for item in draft.rung_explanations:
-            try:
-                n = int(item.get("rung"))
-            except (TypeError, ValueError):
-                continue
-            if n in numbers and n not in seen and item.get("text"):
+            n = _rung_number(item.get("rung"), numbers)
+            if n is not None and n not in seen and item.get("text"):
                 seen.add(n)
                 explanations.append(RungExplanation(rung=n, text=_clip(item.get("text"), 4000)))
         found = []
@@ -365,6 +367,6 @@ class LLMService:
                 answer = "The AI model declined to answer this question."
             else:
                 raise ApiError(502, "E_LLM_FAILED", "The AI model returned an empty answer.")
-        if _SAFETY_RE.search(req.question) or (_SAFETY_RE.search(answer) and program_is_safety_related(rungs)):
+        if _SAFETY_RE.search(req.question) or _SAFETY_RE.search(answer) or program_is_safety_related(rungs):
             answer = _with_flag(answer)
         return ChatResponse(answer=answer, model=self.settings.chat_model, disclaimer=DISCLAIMER)
